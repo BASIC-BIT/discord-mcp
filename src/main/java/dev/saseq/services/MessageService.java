@@ -1,7 +1,10 @@
 package dev.saseq.services;
 
+import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.entities.EmbedType;
 import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.entities.MessageHistory;
@@ -14,6 +17,7 @@ import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
 import net.dv8tion.jda.api.utils.FileUpload;
+import net.dv8tion.jda.api.utils.data.DataObject;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +36,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 @Service
@@ -360,6 +366,87 @@ public class MessageService {
         }
         Message editedMessage = messageById.editMessage(newMessage).complete();
         return "Message edited successfully. Message link: " + editedMessage.getJumpUrl();
+    }
+
+    @Tool(name = "edit_message_embed", description = "Patch one existing rich embed in a message "
+            + "authored by this bot. Preserves the message content, attachments, and other embeds.")
+    public String editMessageEmbed(@ToolParam(description = "Discord channel ID") String channelId,
+                                   @ToolParam(description = "Specific message ID") String messageId,
+                                   @ToolParam(description = "Zero-based index of the embed to edit") int embedIndex,
+                                   @ToolParam(description = "JSON object of top-level Discord embed properties to "
+                                           + "replace: title, description, url, color, timestamp, author, footer, "
+                                           + "image, thumbnail, fields. Omit properties to keep them. Null removes "
+                                           + "a property. Provide complete objects or arrays for properties you replace.")
+                                   String embedPatchJson) {
+        Map<String, Object> patch = DataObject.fromJson(embedPatchJson).toMap();
+        if (patch.isEmpty()) {
+            throw new IllegalArgumentException("Provide at least one embed property to edit");
+        }
+        patch.forEach(MessageService::validateEmbedProperty);
+
+        MessageChannel channel = getMessageChannelById(channelId);
+        if (channel == null) {
+            throw new IllegalArgumentException("Channel not found by channelId");
+        }
+        Message message = channel.retrieveMessageById(messageId).complete();
+        if (message.isWebhookMessage() || message.getAuthor().getIdLong() != jda.getSelfUser().getIdLong()) {
+            throw new IllegalArgumentException("Only messages authored by this bot can be edited");
+        }
+        List<MessageEmbed> embeds = new ArrayList<>(message.getEmbeds());
+        if (embedIndex < 0 || embedIndex >= embeds.size()) {
+            throw new IllegalArgumentException("Embed index is outside the message's embed list");
+        }
+        if (embeds.stream().anyMatch(embed -> embed.getType() != EmbedType.RICH)) {
+            throw new IllegalArgumentException("Messages containing link previews or other non-rich embeds "
+                    + "cannot be edited without risking those embeds");
+        }
+
+        DataObject data = embeds.get(embedIndex).toData();
+        patch.forEach((key, value) -> {
+            if (value == null) {
+                data.remove(key);
+            } else {
+                data.put(key, value);
+            }
+        });
+        embeds.set(embedIndex, EmbedBuilder.fromData(data).build());
+        if (embeds.stream().mapToInt(MessageEmbed::getLength).sum() > MessageEmbed.EMBED_MAX_LENGTH_BOT) {
+            throw new IllegalArgumentException("The combined embed text exceeds Discord's 6000-character limit");
+        }
+        if (embeds.stream().map(MessageEmbed::getUrl).filter(url -> url != null).distinct().count()
+                != embeds.stream().filter(embed -> embed.getUrl() != null).count()) {
+            throw new IllegalArgumentException("Discord deduplicates embeds with the same URL");
+        }
+        Message edited = message.editMessageEmbeds(embeds).complete();
+        return "Embed " + embedIndex + " edited. Message link: " + edited.getJumpUrl();
+    }
+
+    private static void validateEmbedProperty(String key, Object value) {
+        boolean valid = switch (key) {
+            case "title", "description", "url", "timestamp" -> value == null || value instanceof String;
+            case "color" -> value == null || value instanceof Integer rgb && rgb >= 0 && rgb <= 0xFFFFFF;
+            case "author" -> value == null || isEmbedObject(value, Set.of("name"), Set.of("url", "icon_url"));
+            case "footer" -> value == null || isEmbedObject(value, Set.of("text"), Set.of("icon_url"));
+            case "image", "thumbnail" -> value == null || isEmbedObject(value, Set.of("url"), Set.of());
+            case "fields" -> value == null || value instanceof List<?> fields && fields.stream().allMatch(field ->
+                    isEmbedObject(field, Set.of("name", "value"), Set.of("inline")));
+            default -> false;
+        };
+        if (!valid) {
+            throw new IllegalArgumentException("Invalid or unsupported embed property: " + key);
+        }
+    }
+
+    private static boolean isEmbedObject(Object value, Set<String> required, Set<String> optional) {
+        return value instanceof Map<?, ?> object && object.keySet().containsAll(required)
+                && object.entrySet().stream().allMatch(entry -> {
+                    Object key = entry.getKey();
+                    if (!required.contains(key) && !optional.contains(key)) {
+                        return false;
+                    }
+                    return "inline".equals(key) ? entry.getValue() instanceof Boolean
+                            : entry.getValue() instanceof String;
+                });
     }
 
     /**

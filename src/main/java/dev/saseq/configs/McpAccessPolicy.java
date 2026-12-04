@@ -85,6 +85,7 @@ public final class McpAccessPolicy {
             "edit_category.categoryId",
             "edit_forum_channel.categoryId", "edit_forum_channel.channelId",
             "edit_message.channelId",
+            "edit_message_embed.channelId",
             "edit_text_channel.categoryId", "edit_text_channel.channelId",
             "edit_voice_channel.channelId",
             "get_attachment.channelId",
@@ -167,6 +168,7 @@ public final class McpAccessPolicy {
                     "guildId", "eventId", "status", "name", "description",
                     "scheduledStartTime", "scheduledEndTime", "location", "recurrenceRule")),
             Map.entry("edit_message", Set.of("channelId", "messageId", "newMessage")),
+            Map.entry("edit_message_embed", Set.of("channelId", "messageId", "embedIndex", "embedPatchJson")),
             Map.entry("edit_private_message", Set.of("userId", "messageId", "newMessage")),
             Map.entry("edit_role", Set.of(
                     "guildId", "roleId", "name", "color", "hoist", "mentionable",

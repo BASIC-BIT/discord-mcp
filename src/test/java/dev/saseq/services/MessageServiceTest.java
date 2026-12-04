@@ -1,7 +1,9 @@
 package dev.saseq.services;
 
+import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.MessageHistory;
 import net.dv8tion.jda.api.entities.SelfUser;
 import net.dv8tion.jda.api.entities.User;
@@ -12,6 +14,7 @@ import net.dv8tion.jda.api.exceptions.RateLimitedException;
 import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.requests.restaction.MessageCreateAction;
+import net.dv8tion.jda.api.requests.restaction.MessageEditAction;
 import net.dv8tion.jda.api.utils.FileUpload;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -775,6 +779,60 @@ class MessageServiceTest {
         when(message.getFlags()).thenReturn(flags);
         when(message.getJumpUrl()).thenReturn(JUMP_URL);
         return stubAnnouncement(message);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void editsOnlyTheSelectedEmbedAndKeepsUnspecifiedProperties() {
+        MessageEmbed first = new EmbedBuilder().setTitle("First").build();
+        MessageEmbed second = new EmbedBuilder().setTitle("Old", "https://example.com/agenda")
+                .setDescription("Old description").setFooter("Keep this").build();
+        SelfUser bot = mock(SelfUser.class);
+        when(bot.getIdLong()).thenReturn(123L);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        when(message.getEmbeds()).thenReturn(List.of(first, second));
+        MessageEditAction edit = mock(MessageEditAction.class);
+        when(message.editMessageEmbeds(any(List.class))).thenReturn(edit);
+        when(edit.complete()).thenReturn(message);
+        when(message.getJumpUrl()).thenReturn(JUMP_URL);
+
+        String result = messageService.editMessageEmbed(CHANNEL_ID, MESSAGE_ID, 1, """
+                {"title":"New","description":null,"fields":[{"name":"Time","value":"Tomorrow"}]}
+                """);
+
+        ArgumentCaptor<List<MessageEmbed>> replacement = ArgumentCaptor.forClass(List.class);
+        verify(message).editMessageEmbeds(replacement.capture());
+        verify(message, never()).editMessage(any(CharSequence.class));
+        assertThat(replacement.getValue()).hasSize(2);
+        assertThat(replacement.getValue().get(0)).isSameAs(first);
+        MessageEmbed edited = replacement.getValue().get(1);
+        assertThat(edited.getTitle()).isEqualTo("New");
+        assertThat(edited.getDescription()).isNull();
+        assertThat(edited.getUrl()).isEqualTo("https://example.com/agenda");
+        assertThat(edited.getFooter()).isEqualTo(second.getFooter());
+        assertThat(edited.getFields()).singleElement().satisfies(field -> {
+            assertThat(field.getName()).isEqualTo("Time");
+            assertThat(field.getValue()).isEqualTo("Tomorrow");
+        });
+        assertThat(result).contains(JUMP_URL);
+    }
+
+    @Test
+    void refusesToEditAnEmbedAuthoredByAnotherUser() {
+        SelfUser bot = mock(SelfUser.class);
+        when(bot.getIdLong()).thenReturn(123L);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        User author = mock(User.class);
+        when(author.getIdLong()).thenReturn(456L);
+        when(message.getAuthor()).thenReturn(author);
+
+        assertThatThrownBy(() -> messageService.editMessageEmbed(
+                CHANNEL_ID, MESSAGE_ID, 0, "{\"title\":\"New\"}"))
+                .hasMessage("Only messages authored by this bot can be edited");
+        verify(message, never()).editMessageEmbeds(any(List.class));
     }
 
     @SuppressWarnings("unchecked")

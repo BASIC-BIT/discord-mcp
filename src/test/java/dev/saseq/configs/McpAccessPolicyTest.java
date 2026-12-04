@@ -932,7 +932,7 @@ class McpAccessPolicyTest {
                         "delete_channel_permission_overwrite", "delete_emoji",
                         "delete_guild_scheduled_event", "delete_message", "delete_role",
                         "disconnect_member", "edit_category", "edit_emoji",
-                        "edit_forum_channel", "edit_guild_scheduled_event", "edit_message",
+                        "edit_forum_channel", "edit_guild_scheduled_event", "edit_message", "edit_message_embed",
                         "edit_role", "edit_text_channel", "edit_voice_channel", "find_category",
                         "find_channel", "get_attachment", "get_bans", "get_bot_info", "get_channel_info",
                         "get_emoji_details", "get_forum_channel_info",
