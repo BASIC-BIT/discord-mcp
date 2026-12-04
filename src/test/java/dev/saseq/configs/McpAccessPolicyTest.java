@@ -912,6 +912,30 @@ class McpAccessPolicyTest {
     }
 
     @Test
+    void rawMessageReferencesCannotReadFromOutsideTheAllowedGuild() {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
+        AtomicReference<String> forwarded = new AtomicReference<>();
+        ToolCallback tool = policy(jda, ALLOWED_GUILD, "create_message", "")
+                .apply(ToolCallbackProvider.from(callback("create_message",
+                        schema("channelId", "payloadJson", "filesJson"), forwarded))).getToolCallbacks()[0];
+        ObjectMapper json = new ObjectMapper();
+        String reference = """
+                {"message_reference":{"type":1,"message_id":"987654321098765432","channel_id":"%s"}}
+                """;
+        String denied = json.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", reference.formatted(OTHER_CHANNEL)));
+        assertThatThrownBy(() -> tool.call(denied)).isInstanceOf(SecurityException.class);
+        assertThat(forwarded.get()).isNull();
+
+        String allowed = json.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", reference.formatted(CHANNEL)));
+        tool.call(allowed);
+        assertThat(forwarded.get()).isEqualTo(allowed);
+    }
+
+    @Test
     void realToolSurfaceRequiresExplicitGuildScopeReview() {
         ToolCallbackProvider realTools = realToolProvider();
         assertThat(McpAccessPolicy.reviewedToolNames())
@@ -926,13 +950,14 @@ class McpAccessPolicyTest {
                         "add_reaction", "assign_role", "ban_member",
                         "cancel_guild_scheduled_event_occurrence", "create_category",
                         "create_emoji", "create_forum_channel", "create_forum_post",
-                        "create_guild_scheduled_event", "create_role",
+                        "create_guild_scheduled_event", "create_message", "create_role",
                         "create_stage_channel", "create_text_channel", "create_voice_channel",
                         "delete_category", "delete_channel",
                         "delete_channel_permission_overwrite", "delete_emoji",
                         "delete_guild_scheduled_event", "delete_message", "delete_role",
                         "disconnect_member", "edit_category", "edit_emoji",
                         "edit_forum_channel", "edit_guild_scheduled_event", "edit_message", "edit_message_embed",
+                        "edit_message_payload",
                         "edit_role", "edit_text_channel", "edit_voice_channel", "find_category",
                         "find_channel", "get_attachment", "get_bans", "get_bot_info", "get_channel_info",
                         "get_emoji_details", "get_forum_channel_info",

@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.EmbedType;
@@ -7,6 +8,7 @@ import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.entities.MessageHistory;
 import net.dv8tion.jda.api.entities.MessageReference;
 import net.dv8tion.jda.api.entities.MessageType;
@@ -18,6 +20,8 @@ import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
 import net.dv8tion.jda.api.utils.FileUpload;
 import net.dv8tion.jda.api.utils.data.DataObject;
+import net.dv8tion.jda.internal.requests.RestActionImpl;
+import okhttp3.RequestBody;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
@@ -447,6 +451,38 @@ public class MessageService {
                     return "inline".equals(key) ? entry.getValue() instanceof Boolean
                             : entry.getValue() instanceof String;
                 });
+    }
+
+    @Tool(name = "create_message", description = "Create a Discord message from the Discord REST payload. "
+            + "Supports embeds, components, replies, forwards, polls, stickers, flags, and uploads. "
+            + "Returns the Discord message as JSON.")
+    public String createMessage(@ToolParam(description = "Discord channel ID") String channelId,
+                                @ToolParam(description = "Discord Create Message body as a JSON object") String payloadJson,
+                                @ToolParam(description = "Optional JSON array of uploads with a nonnegative id, filename, "
+                                        + "dataBase64, and optional contentType; use the same IDs in attachments",
+                                        required = false) String filesJson) {
+        return submitMessage(Route.Messages.SEND_MESSAGE.compile(DiscordSnowflake.canonicalize(channelId)),
+                MessagePayload.create(payloadJson, filesJson));
+    }
+
+    @Tool(name = "edit_message_payload", description = "Edit a Discord message using the Discord REST payload. "
+            + "Omit fields to preserve them. Supplied arrays replace the corresponding lists. "
+            + "Returns the Discord message as JSON.")
+    public String editMessagePayload(@ToolParam(description = "Discord channel ID") String channelId,
+                                     @ToolParam(description = "Discord message ID") String messageId,
+                                     @ToolParam(description = "Discord Edit Message body as a JSON object")
+                                     String payloadJson,
+                                     @ToolParam(description = "Optional JSON array of uploads with a nonnegative id, "
+                                             + "filename, dataBase64, and optional contentType. Include retained "
+                                             + "attachment IDs and new upload IDs when supplying attachments.",
+                                             required = false) String filesJson) {
+        return submitMessage(Route.Messages.EDIT_MESSAGE.compile(DiscordSnowflake.canonicalize(channelId),
+                DiscordSnowflake.canonicalize(messageId)), MessagePayload.edit(payloadJson, filesJson));
+    }
+
+    private String submitMessage(Route.CompiledRoute route, RequestBody body) {
+        return new RestActionImpl<String>(jda, route, body,
+                (response, request) -> response.getObject().toString()).complete();
     }
 
     /**
