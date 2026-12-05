@@ -1,0 +1,69 @@
+package dev.saseq.services;
+
+import net.dv8tion.jda.api.utils.data.DataObject;
+import okhttp3.MultipartBody;
+import okhttp3.RequestBody;
+import okio.Buffer;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class MessagePayloadTest {
+    @Test
+    void forwardsTheCreatePayloadWithDiscordFieldNames() throws IOException {
+        String payload = """
+                {"content":"agenda","nonce":"42","enforce_nonce":true,"tts":false,
+                 "embeds":[{"title":"Agenda"}],"allowed_mentions":{"parse":[]},
+                 "message_reference":{"message_id":"123456789012345678"},
+                 "components":[{"type":1,"components":[{"type":2,"style":1,"label":"Open","custom_id":"qa"}]}],
+                 "sticker_ids":["123456789012345678"],"attachments":[],"flags":4096,
+                 "poll":{"question":{"text":"Ready?"}},"shared_client_theme":{}}
+                """;
+
+        assertThat(DataObject.fromJson(body(MessagePayload.create(payload, null))).toMap())
+                .isEqualTo(DataObject.fromJson(payload).toMap());
+    }
+
+    @Test
+    void editPreservesTheDifferenceBetweenAnOmittedAndClearedField() throws IOException {
+        String json = body(MessagePayload.edit("""
+                {"content":null,"embeds":[],"components":[]}
+                """, null));
+        assertThat(json).contains("\"content\":null", "\"embeds\":[]", "\"components\":[]")
+                .doesNotContain("attachments", "flags");
+    }
+
+    @Test
+    void buildsDiscordMultipartWithRetainedAndNewAttachments() throws IOException {
+        MultipartBody request = (MultipartBody) MessagePayload.edit("""
+                {"attachments":[{"id":"123456789012345678"},{"id":42,"filename":"new.txt","description":"New"}]}
+                """, """
+                [{"id":42,"filename":"new.txt","contentType":"text/plain","dataBase64":"cHJvb2Y="}]
+                """);
+
+        assertThat(request.size()).isEqualTo(2);
+        assertThat(request.part(0).headers().get("Content-Disposition")).contains("name=\"payload_json\"");
+        assertThat(body(request.part(0).body())).contains("123456789012345678", "\"id\":42");
+        assertThat(request.part(1).headers().get("Content-Disposition")).contains("name=\"files[42]\"", "new.txt");
+        assertThat(request.part(1).body().contentType().toString()).isEqualTo("text/plain");
+        assertThat(body(request.part(1).body())).isEqualTo("proof");
+    }
+
+    @Test
+    void rejectsUnsupportedFieldsAndDuplicateUploadIndexes() {
+        assertThatThrownBy(() -> MessagePayload.edit("{\"poll\":{}}", null))
+                .hasMessage("Unsupported Discord message field: poll");
+        assertThatThrownBy(() -> MessagePayload.create("{}", """
+                [{"id":0,"filename":"a","dataBase64":"YQ=="},{"id":0,"filename":"b","dataBase64":"Yg=="}]
+                """)).hasMessage("Upload IDs must be unique");
+    }
+
+    private static String body(RequestBody body) throws IOException {
+        Buffer buffer = new Buffer();
+        body.writeTo(buffer);
+        return buffer.readUtf8();
+    }
+}

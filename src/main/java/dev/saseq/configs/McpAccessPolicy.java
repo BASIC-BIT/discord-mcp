@@ -3,6 +3,7 @@ package dev.saseq.configs;
 import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
+import net.dv8tion.jda.api.utils.data.DataObject;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -48,6 +49,8 @@ public final class McpAccessPolicy {
     // A 256 KiB emoji becomes at most 349,528 base64 characters. Leave room for a data-URL
     // prefix and encoding variance without allowing multi-megabyte strings the delegate rejects.
     static final int MAX_EMOJI_PAYLOAD_CHARACTERS = 512_000;
+    private static final int MAX_MESSAGE_PAYLOAD_CHARACTERS = 25 * 1024 * 1024;
+    private static final int MAX_MESSAGE_FILES_CHARACTERS = 35_100_000;
     static final int MAX_ORDINARY_ARGUMENT_STRING_CHARACTERS = 16_384;
     static final long MAX_ORDINARY_ARGUMENT_DOCUMENT_CHARACTERS = 1_000_000L;
     private static final int MAX_UNDECLARED_ARGUMENTS_REPORTED = 8;
@@ -66,6 +69,10 @@ public final class McpAccessPolicy {
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
+            "create_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
+            "create_message.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
+            "edit_message_payload.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
+            "edit_message_payload.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
             "send_file.fileData", MAX_ARGUMENT_STRING_CHARACTERS);
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
             "add_reaction.channelId",
@@ -73,6 +80,7 @@ public final class McpAccessPolicy {
             "create_forum_post.channelId",
             "create_guild_scheduled_event.channelId",
             "create_invite.channelId",
+            "create_message.channelId",
             "create_stage_channel.categoryId",
             "create_text_channel.categoryId",
             "create_voice_channel.categoryId",
@@ -85,6 +93,8 @@ public final class McpAccessPolicy {
             "edit_category.categoryId",
             "edit_forum_channel.categoryId", "edit_forum_channel.channelId",
             "edit_message.channelId",
+            "edit_message_embed.channelId",
+            "edit_message_payload.channelId",
             "edit_text_channel.categoryId", "edit_text_channel.channelId",
             "edit_voice_channel.channelId",
             "get_attachment.channelId",
@@ -121,6 +131,7 @@ public final class McpAccessPolicy {
             Map.entry("cancel_guild_scheduled_event_occurrence", Set.of(
                     "guildId", "eventId", "originalScheduledStartTime")),
             Map.entry("create_category", Set.of("guildId", "name")),
+            Map.entry("create_message", Set.of("channelId", "payloadJson", "filesJson")),
             Map.entry("create_emoji", Set.of(
                     "guildId", "name", "image", "imageUrl", "roles")),
             Map.entry("create_forum_channel", Set.of(
@@ -167,6 +178,8 @@ public final class McpAccessPolicy {
                     "guildId", "eventId", "status", "name", "description",
                     "scheduledStartTime", "scheduledEndTime", "location", "recurrenceRule")),
             Map.entry("edit_message", Set.of("channelId", "messageId", "newMessage")),
+            Map.entry("edit_message_embed", Set.of("channelId", "messageId", "embedIndex", "embedPatchJson")),
+            Map.entry("edit_message_payload", Set.of("channelId", "messageId", "payloadJson", "filesJson")),
             Map.entry("edit_private_message", Set.of("userId", "messageId", "newMessage")),
             Map.entry("edit_role", Set.of(
                     "guildId", "roleId", "name", "color", "hoist", "mentionable",
@@ -466,16 +479,19 @@ public final class McpAccessPolicy {
         private GuildScopedToolCallback(ToolCallback delegate, Set<String> declaredArguments) {
             this.delegate = delegate;
             ToolDefinition delegateDefinition = delegate.getToolDefinition();
+            String toolName = delegateDefinition.name();
             this.declaredArguments = declaredArguments;
             Set<String> selected = declaredArguments.stream()
                     .filter(field -> "guildId".equals(field) || isGuildChannelArgument(field))
                     .collect(Collectors.toCollection(LinkedHashSet::new));
-            if ("create_invite".equals(delegate.getToolDefinition().name())) {
+            if ("create_invite".equals(toolName)) {
                 selected.add("maxAge");
                 selected.add("maxUses");
             }
+            if ("create_message".equals(toolName)) {
+                selected.add("payloadJson");
+            }
             this.policyArguments = Set.copyOf(selected);
-            String toolName = delegateDefinition.name();
             this.largePayloadArguments = largePayloadArguments(toolName, declaredArguments);
             this.ordinaryArguments = largePayloadArguments.isEmpty();
             this.policyArgumentObjectMapper = ordinaryArguments
@@ -484,7 +500,7 @@ public final class McpAccessPolicy {
                         largePayloadArguments.values().stream().mapToInt(Integer::intValue)
                                 .max().orElseThrow(),
                         largePayloadArguments.values().stream().mapToLong(Integer::longValue)
-                                .max().orElseThrow() + 100_000L);
+                                .sum() + 100_000L);
             this.scopedDefinition = createScopedDefinition(delegateDefinition,
                     defaultGuildId == null && policyArguments.contains("guildId"));
         }
@@ -515,6 +531,9 @@ public final class McpAccessPolicy {
                     ordinaryArguments, largePayloadArguments);
             Map<String, TargetArgument> parsed = parsedPolicy.arguments();
             Set<String> guildIds = resolveGuildIds(parsed, declaredArguments);
+            if ("create_message".equals(delegate.getToolDefinition().name())) {
+                guildIds.addAll(referencedMessageGuilds(parsed.get("payloadJson")));
+            }
             if (guildIds.isEmpty()) {
                 throw new IllegalArgumentException("A Discord guild or channel target is required");
             }
@@ -643,6 +662,25 @@ public final class McpAccessPolicy {
             guildIds.add(channel.getGuild().getId());
         }
         return guildIds;
+    }
+
+    private Set<String> referencedMessageGuilds(TargetArgument payload) {
+        if (payload == null || payload.token() != JsonToken.VALUE_STRING) {
+            throw new IllegalArgumentException("payloadJson must contain a Discord message JSON object");
+        }
+        DataObject body = DataObject.fromJson(payload.text());
+        if (body.isNull("message_reference")) {
+            return Set.of();
+        }
+        DataObject reference = body.getObject("message_reference");
+        Map<String, TargetArgument> targets = new LinkedHashMap<>();
+        if (!reference.isNull("channel_id")) {
+            targets.put("channelId", new TargetArgument(JsonToken.VALUE_STRING, reference.getString("channel_id")));
+        }
+        if (!reference.isNull("guild_id")) {
+            targets.put("guildId", new TargetArgument(JsonToken.VALUE_STRING, reference.getString("guild_id")));
+        }
+        return resolveGuildIds(targets, targets.keySet());
     }
 
     private ParsedPolicyArguments parsePolicyArguments(
