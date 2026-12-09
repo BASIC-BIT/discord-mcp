@@ -91,7 +91,8 @@ public class DiscordMcpConfig {
                    @Value("${DISCORD_MCP_ALLOWED_GUILDS:}") String allowedGuilds,
                    @Value("${DISCORD_MCP_ALLOWED_TOOLS:}") String allowedTools,
                    @Value("${DISCORD_GUILD_ID:}") String defaultGuildId,
-                   @Value("${DISCORD_MCP_CACHE_ALL_MEMBERS:}") String cacheAllMembersValue)
+                   @Value("${DISCORD_MCP_CACHE_ALL_MEMBERS:}") String cacheAllMembersValue,
+                   @Value("${DISCORD_MCP_ENABLE_RICH_MESSAGES:}") String enableRichMessages)
             throws InterruptedException {
         McpAccessPolicy.validateConfiguration(allowedGuilds, allowedTools, defaultGuildId);
         boolean messageContentEnabled;
@@ -99,6 +100,7 @@ public class DiscordMcpConfig {
         try {
             messageContentEnabled = parseBooleanOptIn(enableMessageContent, "DISCORD_MCP_ENABLE_MESSAGE_CONTENT");
             cacheAllMembers = parseBooleanOptIn(cacheAllMembersValue, "DISCORD_MCP_CACHE_ALL_MEMBERS");
+            parseBooleanOptIn(enableRichMessages, "DISCORD_MCP_ENABLE_RICH_MESSAGES");
         } catch (IllegalArgumentException error) {
             System.err.println("ERROR: " + error.getMessage());
             throw error;

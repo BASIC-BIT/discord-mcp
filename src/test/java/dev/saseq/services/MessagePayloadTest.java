@@ -93,6 +93,17 @@ class MessagePayloadTest {
     }
 
     @Test
+    void multipartIndicesMustMatchDiscordCanonicalIds() {
+        String files = """
+                [{"id":%s,"filename":"note.txt","dataBase64":"YQ=="}]
+                """;
+        assertThatThrownBy(() -> create("{}", files.formatted("\"042\"")))
+                .hasMessage("filesJson upload IDs must be nonnegative integers without leading zeros");
+        assertThatThrownBy(() -> create("{\"attachments\":[{\"id\":\"042\"}]}", files.formatted("42")))
+                .hasMessage("payloadJson attachment IDs must be nonnegative integers without leading zeros");
+    }
+
+    @Test
     void rejectsMoreThanTenUploadsAndOversizedMultipartRequests() {
         String tooManyFiles = IntStream.range(0, 11)
                 .mapToObj(id -> "{\"id\":" + id + ",\"filename\":\"a.txt\",\"dataBase64\":\"YQ==\"}")

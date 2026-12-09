@@ -59,7 +59,7 @@ public final class MessagePayload {
             }
         }
         RequestBody json = RequestBody.create(JSON_MAPPER.writeValueAsString(payload), JSON);
-        return withinRequestLimit(filesJson == null ? json : multipart(json, filesJson));
+        return withinRequestLimit(filesJson == null ? json : multipart(json, filesJson, payload.get("attachments")));
     }
 
     static Map<String, Object> parseObject(String value, String argument, int maxCharacters) {
@@ -82,7 +82,7 @@ public final class MessagePayload {
         throw new IllegalArgumentException(errorMessage);
     }
 
-    private static RequestBody multipart(RequestBody json, String filesJson) {
+    private static RequestBody multipart(RequestBody json, String filesJson, Object attachments) {
         if (filesJson.length() > MAX_FILES_JSON_CHARACTERS) {
             throw new IllegalArgumentException("Encoded uploads exceed the Discord request limit");
         }
@@ -94,6 +94,13 @@ public final class MessagePayload {
         if (files.size() > 10) {
             throw new IllegalArgumentException("Discord accepts at most ten files per message");
         }
+        if (attachments instanceof List<?> entries) {
+            for (Object entry : entries) {
+                if (entry instanceof Map<?, ?> attachment && attachment.containsKey("id")) {
+                    requireMultipartId(attachment.get("id"), "payloadJson attachment");
+                }
+            }
+        }
         MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("payload_json", null, json);
         Set<String> indexes = new HashSet<>();
@@ -102,11 +109,7 @@ public final class MessagePayload {
             if (file == null) {
                 throw new IllegalArgumentException("Each filesJson entry must be a JSON object");
             }
-            String id = String.valueOf(file.get("id"));
-            if (!DiscordSnowflake.isUnsignedValue(id)) {
-                throw new IllegalArgumentException("Upload IDs must be nonnegative integers");
-            }
-            String index = Long.toUnsignedString(Long.parseUnsignedLong(id));
+            String index = requireMultipartId(file.get("id"), "filesJson upload");
             if (!indexes.add(index)) {
                 throw new IllegalArgumentException("Upload IDs must be unique");
             }
@@ -135,6 +138,14 @@ public final class MessagePayload {
             body.addFormDataPart("files[" + index + "]", name, RequestBody.create(bytes, type));
         }
         return body.build();
+    }
+
+    private static String requireMultipartId(Object value, String argument) {
+        String id = String.valueOf(value);
+        if (!DiscordSnowflake.isUnsignedValue(id) || id.length() > 1 && id.startsWith("0")) {
+            throw new IllegalArgumentException(argument + " IDs must be nonnegative integers without leading zeros");
+        }
+        return id;
     }
 
     private static RequestBody withinRequestLimit(RequestBody body) {

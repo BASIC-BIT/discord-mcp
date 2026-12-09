@@ -1021,6 +1021,13 @@ class MessageServiceTest {
         verifyNoInteractions(jda);
     }
 
+    @Test
+    void invalidEmbedTimestampNamesTheFieldBeforeAnyDiscordCall() {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"timestamp\":\"tomorrow\"}")).hasMessage("Invalid or unsupported embed property: timestamp");
+        verifyNoInteractions(jda);
+    }
+
     @SuppressWarnings("unchecked")
     private Message stubAnnouncement(Message message) {
         NewsChannel channel = mock(NewsChannel.class);

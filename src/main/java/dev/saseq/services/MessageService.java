@@ -39,6 +39,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -398,7 +400,8 @@ public class MessageService {
                               @ToolParam(description = "Replacement text", required = false) String newMessage,
                               @ToolParam(description = "Discord Edit Message JSON body. Omit fields to keep them. "
                                       + "Supplied arrays replace existing arrays. When supplying attachments, "
-                                      + "include retained and new IDs. Requires rich messages to be enabled.",
+                                      + "include retained and new IDs. With Manage Messages, Discord also permits "
+                                      + "flag edits that suppress embeds on other authors' messages. Requires rich messages.",
                                       required = false) String payloadJson,
                               @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
                                       + "and optional contentType. Requires payloadJson.",
@@ -498,7 +501,8 @@ public class MessageService {
 
     private static void validateEmbedProperty(String key, Object value) {
         boolean valid = switch (key) {
-            case "title", "description", "url", "timestamp" -> value == null || value instanceof String;
+            case "title", "description", "url" -> value == null || value instanceof String;
+            case "timestamp" -> value == null || value instanceof String timestamp && isEmbedTimestamp(timestamp);
             case "color" -> value == null || value instanceof Integer rgb && rgb >= 0 && rgb <= 0xFFFFFF;
             case "author" -> value == null || isEmbedObject(value, Set.of("name"), Set.of("url", "icon_url"));
             case "footer" -> value == null || isEmbedObject(value, Set.of("text"), Set.of("icon_url"));
@@ -509,6 +513,15 @@ public class MessageService {
         };
         if (!valid) {
             throw new IllegalArgumentException("Invalid or unsupported embed property: " + key);
+        }
+    }
+
+    private static boolean isEmbedTimestamp(String timestamp) {
+        try {
+            OffsetDateTime.parse(timestamp);
+            return true;
+        } catch (DateTimeParseException error) {
+            return false;
         }
     }
 

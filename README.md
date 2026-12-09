@@ -288,10 +288,14 @@ Rich messages are off by default. Set `DISCORD_MCP_ENABLE_RICH_MESSAGES=true` to
 These arguments use the same guild message channels as text. Leave the setting off for text-only
 deployments. Payload calls return a JSON receipt with the message ID, flags, and the bot's own
 message content. Reply and forward receipts omit the source message body.
+The setting enables rich arguments for every allowed message write tool, including embeds and
+link buttons. With Discord's Manage Messages permission, a payload edit can also suppress embeds
+on messages from other authors.
 
 In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use
 `embedIndex` and `embedPatchJson` to change one embed and keep its siblings. The connector caps
-`payloadJson` at 1,048,576 characters and the whole multipart request at 25 MiB. The default
+`payloadJson` at 1,048,576 characters and follows Discord's [25 MiB total request limit](https://docs.discord.com/developers/resources/message#create-message)
+for rich multipart sends and edits. The default
 stdio transport caps a JSON string at 20,000,000 characters, so inline base64 uploads reach
 that limit first. For larger attachments, `send_file` can use an approved local path or URL
 where configured.

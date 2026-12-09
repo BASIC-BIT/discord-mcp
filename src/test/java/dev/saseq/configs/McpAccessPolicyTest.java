@@ -8,6 +8,7 @@ import dev.saseq.services.EmojiService;
 import dev.saseq.services.ForumService;
 import dev.saseq.services.InviteService;
 import dev.saseq.services.MessageService;
+import dev.saseq.services.MessagePayload;
 import dev.saseq.services.ModerationService;
 import dev.saseq.services.RoleService;
 import dev.saseq.services.ScheduledEventService;
@@ -968,8 +969,25 @@ class McpAccessPolicyTest {
         enabled.call(call);
         assertThat(received.get()).isEqualTo(call);
         assertThatThrownBy(() -> enabled.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
-                "payloadJson", " ".repeat(dev.saseq.services.MessagePayload.MAX_JSON_CHARACTERS + 1)))))
+                "payloadJson", " ".repeat(MessagePayload.MAX_JSON_CHARACTERS + 1)))))
                 .hasMessageContaining("payloadJson exceeds the maximum supported size");
+    }
+
+    @Test
+    void richMessagePolicyAccountsForBothLargeArgumentsInTheDocumentBudget() {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        AtomicReference<String> received = new AtomicReference<>();
+        ObjectMapper json = new ObjectMapper();
+        ToolCallback tool = only(new McpAccessPolicy(jda, json, ALLOWED_GUILD, "send_message", "", "true")
+                .apply(ToolCallbackProvider.from(callback("send_message",
+                        schema("channelId", "payloadJson", "filesJson"), received))));
+        // Together these cross the file argument cap plus the ordinary document overhead.
+        String call = json.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", "{}" + " ".repeat(150_000),
+                "filesJson", "[]" + " ".repeat(MessagePayload.MAX_FILES_JSON_CHARACTERS - 2)));
+        tool.call(call);
+        assertThat(received.get()).isSameAs(call);
     }
 
     @Test
