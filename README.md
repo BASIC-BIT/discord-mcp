@@ -239,9 +239,9 @@ Important guild-scope behavior:
 - Guild and channel IDs must be JSON strings. Every argument name and supported schema shape is
   pinned per tool. New, changed, or undeclared arguments fail closed instead of silently widening
   access.
-- Ordinary strings are limited to 16,384 characters. The reviewed payload fields
-  on `send_file`, `create_emoji`, `send_message`, and `edit_message` have larger upload budgets.
-  Other arguments on those tools keep the ordinary limit.
+- Ordinary strings are limited to 16,384 characters. The reviewed upload fields on `send_file`
+  and `create_emoji` have larger budgets. `send_message` and `edit_message` receive the larger
+  payload budget when rich messages are enabled.
 - The channel-target classifier is conservative. A newly introduced channel-shaped argument must
   receive an explicit review before the tool can be exported.
 
@@ -304,7 +304,8 @@ For larger attachments, `send_file` can use an approved local path or URL where 
 For announcement channels, `send_message` with `crosspost: true` returns the created message ID
 and a separate publication status. If publication fails or is unconfirmed, retry with
 `publish_message` using that ID. For combined send and crosspost, explicitly include
-`publish_message` in `DISCORD_MCP_ALLOWED_TOOLS`.
+`publish_message` in `DISCORD_MCP_ALLOWED_TOOLS`. With the allowlist unset, an unscoped server
+still exposes the standalone `publish_message` tool and hides the combined crosspost option.
 
 Exact message content is opt-in for upgrade compatibility: set
 `DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true` and enable Message Content Intent in the Discord

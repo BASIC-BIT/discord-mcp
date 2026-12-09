@@ -147,6 +147,9 @@ public class MessageService {
             accessPolicy.requireRichMessages();
         }
         if (Boolean.TRUE.equals(crosspost)) {
+            if (message != null && message.length() > Message.MAX_CONTENT_LENGTH) {
+                throw new IllegalArgumentException("message must be at most " + Message.MAX_CONTENT_LENGTH + " characters");
+            }
             accessPolicy.requirePublishAccess();
             String destinationId = DiscordSnowflake.canonicalize(channelId);
             NewsChannel announcement = jda.getNewsChannelById(destinationId);
@@ -488,7 +491,11 @@ public class MessageService {
                 data.put(key, value);
             }
         });
-        embeds.set(embedIndex, EmbedBuilder.fromData(data).build());
+        EmbedBuilder updated = EmbedBuilder.fromData(data);
+        if (updated.isEmpty()) {
+            throw new IllegalArgumentException("embedPatchJson would leave an empty embed");
+        }
+        embeds.set(embedIndex, updated.build());
         if (embeds.stream().mapToInt(MessageEmbed::getLength).sum() > MessageEmbed.EMBED_MAX_LENGTH_BOT) {
             throw new IllegalArgumentException("The combined embed text exceeds Discord's 6000-character limit");
         }
@@ -508,8 +515,9 @@ public class MessageService {
             case "author" -> value == null || isEmbedObject(value, Set.of("name"), Set.of("url", "icon_url"));
             case "footer" -> value == null || isEmbedObject(value, Set.of("text"), Set.of("icon_url"));
             case "image", "thumbnail" -> value == null || isEmbedObject(value, Set.of("url"), Set.of());
-            case "fields" -> value == null || value instanceof List<?> fields && fields.stream().allMatch(field ->
-                    isEmbedObject(field, Set.of("name", "value"), Set.of("inline")));
+            case "fields" -> value == null || value instanceof List<?> fields
+                    && fields.size() <= MessageEmbed.MAX_FIELD_AMOUNT
+                    && fields.stream().allMatch(field -> isEmbedObject(field, Set.of("name", "value"), Set.of("inline")));
             default -> false;
         };
         if (!valid) {

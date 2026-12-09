@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 
 final class MessagePayload {
+    // The inline JSON cap binds first. Keep Discord's whole-request limit if that cap grows.
     private static final int MAX_REQUEST_BYTES = 25 * 1024 * 1024;
     private static final MediaType JSON = MediaType.get("application/json");
     private static final MediaType OCTET_STREAM = MediaType.get("application/octet-stream");
@@ -104,7 +105,6 @@ final class MessagePayload {
         MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("payload_json", null, json);
         Set<String> indexes = new HashSet<>();
-        long totalFileBytes = 0;
         for (Map<String, Object> file : files) {
             if (file == null) {
                 throw new IllegalArgumentException("Each filesJson entry must be a JSON object");
@@ -125,10 +125,6 @@ final class MessagePayload {
                 bytes = Base64.getDecoder().decode(base64);
             } catch (IllegalArgumentException error) {
                 throw new IllegalArgumentException("Upload dataBase64 must be valid base64", error);
-            }
-            totalFileBytes += bytes.length;
-            if (totalFileBytes > MAX_REQUEST_BYTES) {
-                throw new IllegalArgumentException("Uploads exceed the 25 MiB Discord request limit");
             }
             Object contentType = file.get("contentType");
             if (contentType != null && !(contentType instanceof String)) {

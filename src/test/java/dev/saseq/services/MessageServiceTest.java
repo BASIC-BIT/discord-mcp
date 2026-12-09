@@ -44,6 +44,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -776,6 +777,14 @@ class MessageServiceTest {
     }
 
     @Test
+    void oversizedTextCrosspostNamesTheMessageArgumentBeforeContactingDiscord() {
+        String text = "a".repeat(Message.MAX_CONTENT_LENGTH + 1);
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, text, null, null, true))
+                .hasMessageContaining("message must be at most");
+        verifyNoInteractions(jda);
+    }
+
+    @Test
     void richMessagesRequireTheSameGuildMessageChannelAsText() {
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, "{}", null, null))
                 .hasMessage("Channel not found by channelId");
@@ -825,6 +834,31 @@ class MessageServiceTest {
             assertThat(result.getInt("flags")).isEqualTo(4);
             assertThat(result.isNull("content")).isEqualTo(!ownMessage);
             assertThat(result.isNull("embeds")).isEqualTo(!ownMessage);
+            assertThat(actions.constructed()).hasSize(1);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    void richSendReturnsOnlyTheRequestedChannelReceipt(boolean matchingChannel) {
+        stubChannel();
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        when(bot.getId()).thenReturn("111");
+        DataObject sent = DataObject.fromJson("""
+                {"id":"456789012345678901","channel_id":"%s","author":{"id":"111"},"content":"agenda"}
+                """.formatted(matchingChannel ? CHANNEL_ID : "111111111111111111"));
+        try (var actions = mockConstruction(RestActionImpl.class,
+                (action, call) -> when(action.complete()).thenReturn(sent))) {
+            if (matchingChannel) {
+                String receipt = messageService.sendMessage(CHANNEL_ID, null, "{\"content\":\"agenda\"}", null, null);
+                assertThat(DataObject.fromJson(receipt).getString("content")).isEqualTo("agenda");
+            } else {
+                assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null,
+                        "{\"content\":\"agenda\",\"nonce\":\"1\",\"enforce_nonce\":true}", null, null))
+                        .hasMessage("Discord returned a message in a different channel");
+            }
             assertThat(actions.constructed()).hasSize(1);
         }
     }
@@ -989,7 +1023,11 @@ class MessageServiceTest {
         when(message.getJumpUrl()).thenReturn(JUMP_URL);
 
         String result = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 1, """
-                {"title":"New","description":null,"fields":[{"name":"Time","value":"Tomorrow"}]}
+                {"title":"New","description":null,"color":1193046,
+                 "author":{"name":"Staff","url":"https://example.com"},
+                 "footer":{"text":"Keep this"},
+                 "image":{"url":"https://example.com/agenda.png"},
+                 "fields":[{"name":"Time","value":"Tomorrow","inline":true}]}
                 """);
 
         ArgumentCaptor<List<MessageEmbed>> replacement = ArgumentCaptor.forClass(List.class);
@@ -1002,6 +1040,9 @@ class MessageServiceTest {
         assertThat(edited.getDescription()).isNull();
         assertThat(edited.getUrl()).isEqualTo("https://example.com/agenda");
         assertThat(edited.getFooter()).isEqualTo(second.getFooter());
+        assertThat(edited.getColorRaw()).isEqualTo(1193046);
+        assertThat(edited.getAuthor().getName()).isEqualTo("Staff");
+        assertThat(edited.getImage().getUrl()).isEqualTo("https://example.com/agenda.png");
         assertThat(edited.getFields()).singleElement().satisfies(field -> {
             assertThat(field.getName()).isEqualTo("Time");
             assertThat(field.getValue()).isEqualTo("Tomorrow");
@@ -1066,6 +1107,37 @@ class MessageServiceTest {
         assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
                 "{\"timestamp\":\"tomorrow\"}")).hasMessage("Invalid or unsupported embed property: timestamp");
         verifyNoInteractions(jda);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            color | {"color":16777216}
+            author | {"author":{"url":"https://example.com"}}
+            footer | {"footer":{"text":"Footer","unknown":"value"}}
+            image | {"image":{"url":3}}
+            fields | {"fields":[{"name":"Time","value":"Now","inline":"yes"}]}
+            """)
+    void invalidEmbedPropertiesNameTheFieldBeforeAnyDiscordCall(String field, String patch) {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, patch))
+                .hasMessage("Invalid or unsupported embed property: " + field);
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void embedPatchCannotLeaveAnEmptyEmbedOrAddTooManyFields() {
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        when(message.getEmbeds()).thenReturn(List.of(new EmbedBuilder().setTitle("Only property").build()));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"title\":null}")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("embedPatchJson would leave an empty embed");
+        String fields = String.join(",", Collections.nCopies(MessageEmbed.MAX_FIELD_AMOUNT + 1,
+                "{\"name\":\"Time\",\"value\":\"Now\"}"));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"fields\":[" + fields + "]}")).hasMessage("Invalid or unsupported embed property: fields");
+        verify(message, never()).editMessageEmbeds(any(List.class));
     }
 
     @SuppressWarnings("unchecked")
