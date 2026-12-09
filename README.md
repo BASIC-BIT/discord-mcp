@@ -290,9 +290,11 @@ deployments. Payload calls return a JSON receipt with the message ID, flags, and
 message content. Reply and forward receipts omit the source message body.
 
 In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use
-`embedIndex` and `embedPatchJson` to change one embed and keep its siblings. Rich payloads allow
-up to 1 MiB of JSON characters and a 25 MiB total Discord request including multipart uploads.
-`send_file` has its own attachment limit.
+`embedIndex` and `embedPatchJson` to change one embed and keep its siblings. The connector caps
+`payloadJson` at 1,048,576 characters and the whole multipart request at 25 MiB. The default
+stdio transport caps a JSON string at 20,000,000 characters, so inline base64 uploads reach
+that limit first. For larger attachments, `send_file` can use an approved local path or URL
+where configured.
 
 For announcement channels, `send_message` with `crosspost: true` returns the created message ID
 and a separate publication status. If publication fails or is unconfirmed, retry with
