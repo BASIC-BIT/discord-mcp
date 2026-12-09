@@ -13,6 +13,9 @@ import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.concrete.NewsChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.requests.ErrorResponse;
+import net.dv8tion.jda.api.requests.Response;
 import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.requests.GatewayIntent;
@@ -21,6 +24,8 @@ import net.dv8tion.jda.api.requests.restaction.MessageEditAction;
 import net.dv8tion.jda.api.utils.FileUpload;
 import net.dv8tion.jda.api.utils.data.DataObject;
 import net.dv8tion.jda.internal.requests.RestActionImpl;
+import okhttp3.Protocol;
+import okhttp3.Request;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +46,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.OffsetDateTime;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -780,9 +786,19 @@ class MessageServiceTest {
     @Test
     void richSendRequiresExplicitReferencesToUseGuildMessageChannels() {
         stubChannel();
+        when(jda.getGatewayIntents()).thenReturn(EnumSet.of(GatewayIntent.MESSAGE_CONTENT));
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, """
                 {"message_reference":{"type":1,"channel_id":"111111111111111111","message_id":"456789012345678901"}}
                 """, null, null)).hasMessage("The message reference must target a guild message channel");
+    }
+
+    @Test
+    void forwardingRequiresMessageContentEvenWithRichMessagesEnabled() {
+        stubChannel();
+        when(jda.getGatewayIntents()).thenReturn(EnumSet.noneOf(GatewayIntent.class));
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, """
+                {"message_reference":{"type":1,"channel_id":"345678901234567890","message_id":"456789012345678901"}}
+                """, null, null)).hasMessage("Forwarding requires DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true");
     }
 
     @ParameterizedTest
@@ -814,9 +830,17 @@ class MessageServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"published", "failed", "unknown"})
+    @CsvSource({
+            "success, published, 1",
+            "rate limit, failed, 0",
+            "transport error, unknown, 0",
+            "already published, published, 0",
+            "permission denied, failed, 0",
+            "server error, unknown, 0"
+    })
     @SuppressWarnings("unchecked")
-    void combinedSendReturnsTheCreatedMessageEvenWhenCrosspostDoesNotComplete(String status) {
+    void combinedSendReturnsTheCreatedMessageEvenWhenCrosspostDoesNotComplete(
+            String publicationOutcome, String status, int flags) {
         NewsChannel channel = mock(NewsChannel.class);
         Guild guild = mock(Guild.class);
         when(jda.getNewsChannelById(CHANNEL_ID)).thenReturn(channel);
@@ -835,12 +859,18 @@ class MessageServiceTest {
             } else {
                 assertThat(route.getCompiledRoute()).isEqualTo("channels/" + CHANNEL_ID + "/messages/"
                         + MESSAGE_ID + "/crosspost");
-                switch (status) {
-                    case "failed" -> when(action.complete(false))
-                            .thenThrow(new RateLimitedException("crosspost", 2500));
-                    case "unknown" -> when(action.complete(false))
-                            .thenThrow(new IllegalStateException("Discord connection lost"));
-                    default -> when(action.complete(false)).thenReturn(published);
+                Exception failure = switch (publicationOutcome) {
+                    case "rate limit" -> new RateLimitedException("crosspost", 2500);
+                    case "transport error" -> new IllegalStateException("Discord connection lost");
+                    case "already published" -> crosspostError(400, ErrorResponse.ALREADY_CROSSPOSTED);
+                    case "permission denied" -> crosspostError(403, ErrorResponse.MISSING_PERMISSIONS);
+                    case "server error" -> crosspostError(500, ErrorResponse.SERVER_ERROR);
+                    default -> null;
+                };
+                if (failure == null) {
+                    when(action.complete(false)).thenReturn(published);
+                } else {
+                    when(action.complete(false)).thenThrow(failure);
                 }
             }
         })) {
@@ -849,14 +879,24 @@ class MessageServiceTest {
             assertThat(result.getString("channelId")).isEqualTo(CHANNEL_ID);
             assertThat(result.getString("jumpUrl")).isEqualTo(JUMP_URL);
             assertThat(result.getString("content")).isEqualTo("Discord's stored text");
-            assertThat(result.getInt("flags")).isEqualTo(status.equals("published") ? 1 : 0);
+            assertThat(result.getInt("flags")).isEqualTo(flags);
             assertThat(result.getObject("publication").getString("status")).isEqualTo(status);
-            if (status.equals("failed")) {
+            if (publicationOutcome.equals("rate limit")) {
                 assertThat(result.getObject("publication").getLong("retryAfterMillis")).isEqualTo(2500L);
             }
             assertThat(actions.constructed()).hasSize(2);
             verify(channel, never()).retrieveMessageById(any(String.class));
         }
+    }
+
+    private static ErrorResponseException crosspostError(int status, ErrorResponse discordError) {
+        var rawResponse = new okhttp3.Response.Builder()
+                .request(new Request.Builder().url("https://discord.com").build())
+                .protocol(Protocol.HTTP_1_1).code(status).message("Crosspost test").build();
+        var error = mock(ErrorResponseException.class);
+        when(error.getResponse()).thenReturn(new Response(rawResponse, 0, Set.of()));
+        when(error.getErrorResponse()).thenReturn(discordError);
+        return error;
     }
 
     @Test

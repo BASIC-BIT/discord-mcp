@@ -8,7 +8,6 @@ import dev.saseq.services.EmojiService;
 import dev.saseq.services.ForumService;
 import dev.saseq.services.InviteService;
 import dev.saseq.services.MessageService;
-import dev.saseq.services.MessagePayload;
 import dev.saseq.services.ModerationService;
 import dev.saseq.services.RoleService;
 import dev.saseq.services.ScheduledEventService;
@@ -513,8 +512,9 @@ class McpAccessPolicyTest {
                 .isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> policy(jda, "", "send_message", "").requirePublishAccess())
                 .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> policy(jda, "", "", "").requirePublishAccess())
+                .isInstanceOf(SecurityException.class);
         policy(jda, ALLOWED_GUILD, "send_message,publish_message", "").requirePublishAccess();
-        policy(jda, "", "", "").requirePublishAccess();
     }
 
     @Test
@@ -942,6 +942,10 @@ class McpAccessPolicyTest {
         String denied = json.writeValueAsString(Map.of("channelId", CHANNEL,
                 "payloadJson", reference.formatted(OTHER_CHANNEL)));
         assertThatThrownBy(() -> tool.call(denied)).isInstanceOf(SecurityException.class);
+        String deniedGuild = json.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", """
+                {"message_reference":{"guild_id":"%s","message_id":"987654321098765432"}}
+                """.formatted(DENIED_GUILD)));
+        assertThatThrownBy(() -> tool.call(deniedGuild)).isInstanceOf(SecurityException.class);
         assertThat(forwarded.get()).isNull();
 
         String allowed = json.writeValueAsString(Map.of("channelId", CHANNEL,
@@ -969,7 +973,7 @@ class McpAccessPolicyTest {
         enabled.call(call);
         assertThat(received.get()).isEqualTo(call);
         assertThatThrownBy(() -> enabled.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
-                "payloadJson", " ".repeat(MessagePayload.MAX_JSON_CHARACTERS + 1)))))
+                "payloadJson", " ".repeat(McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS + 1)))))
                 .hasMessageContaining("payloadJson exceeds the maximum supported size");
     }
 
@@ -985,9 +989,29 @@ class McpAccessPolicyTest {
         // Together these cross the file argument cap plus the ordinary document overhead.
         String call = json.writeValueAsString(Map.of("channelId", CHANNEL,
                 "payloadJson", "{}" + " ".repeat(150_000),
-                "filesJson", "[]" + " ".repeat(MessagePayload.MAX_FILES_JSON_CHARACTERS - 2)));
+                "filesJson", "[]" + " ".repeat(McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS - 2)));
         tool.call(call);
         assertThat(received.get()).isSameAs(call);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", ALLOWED_GUILD})
+    void messageSchemasAdvertiseOnlyEnabledArguments(String guilds) {
+        JDA jda = mock(JDA.class);
+        ObjectMapper json = new ObjectMapper();
+        var provider = ToolCallbackProvider.from(
+                callback("send_message", schema("channelId", "message", "payloadJson", "filesJson", "crosspost"),
+                        new AtomicReference<>()),
+                callback("publish_message", schema("channelId", "messageId"), new AtomicReference<>()));
+        var disabled = policy(jda, guilds, "send_message", "").apply(provider);
+        var textSchema = json.readTree(only(disabled).getToolDefinition().inputSchema());
+        assertThat(textSchema.get("properties").propertyNames()).containsExactlyInAnyOrder("channelId", "message");
+        assertThat(textSchema.get("required").toString()).contains("\"message\"");
+
+        var enabled = new McpAccessPolicy(jda, json, guilds, "send_message,publish_message", "", "true").apply(provider);
+        var richSchema = json.readTree(enabled.getToolCallbacks()[0].getToolDefinition().inputSchema());
+        assertThat(richSchema.get("properties").propertyNames())
+                .containsExactlyInAnyOrder("channelId", "message", "payloadJson", "filesJson", "crosspost");
     }
 
     @Test

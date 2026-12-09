@@ -1,6 +1,7 @@
 package dev.saseq.services;
 
 import dev.saseq.DiscordSnowflake;
+import dev.saseq.configs.McpAccessPolicy;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.RequestBody;
@@ -19,16 +20,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public final class MessagePayload {
-    public static final int MAX_JSON_CHARACTERS = 1024 * 1024;
-    public static final int MAX_FILES_JSON_CHARACTERS = 35_100_000;
+final class MessagePayload {
     private static final int MAX_REQUEST_BYTES = 25 * 1024 * 1024;
     private static final MediaType JSON = MediaType.get("application/json");
     private static final MediaType OCTET_STREAM = MediaType.get("application/octet-stream");
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .streamReadConstraints(StreamReadConstraints.builder()
-                            .maxStringLength(MAX_FILES_JSON_CHARACTERS)
+                            .maxStringLength(McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS)
                             .maxNestingDepth(64)
                             .build())
                     .build())
@@ -49,7 +48,8 @@ public final class MessagePayload {
     }
 
     static RequestBody edit(String payloadJson, String filesJson) {
-        return build(parseObject(payloadJson, "payloadJson", MAX_JSON_CHARACTERS), filesJson, EDIT_FIELDS);
+        return build(parseObject(payloadJson, "payloadJson", McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS),
+                filesJson, EDIT_FIELDS);
     }
 
     private static RequestBody build(Map<String, Object> payload, String filesJson, Set<String> fields) {
@@ -83,8 +83,8 @@ public final class MessagePayload {
     }
 
     private static RequestBody multipart(RequestBody json, String filesJson, Object attachments) {
-        if (filesJson.length() > MAX_FILES_JSON_CHARACTERS) {
-            throw new IllegalArgumentException("Encoded uploads exceed the Discord request limit");
+        if (filesJson.length() > McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS) {
+            throw new IllegalArgumentException("filesJson exceeds the 19,000,000-character inline upload limit");
         }
         List<Map<String, Object>> files = parse(filesJson, "filesJson must be a valid JSON array of uploads",
                 new TypeReference<List<Map<String, Object>>>() {});

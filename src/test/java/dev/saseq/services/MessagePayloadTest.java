@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.configs.McpAccessPolicy;
 import net.dv8tion.jda.api.utils.data.DataObject;
 import okhttp3.MultipartBody;
 import okhttp3.RequestBody;
@@ -104,21 +105,20 @@ class MessagePayloadTest {
     }
 
     @Test
-    void rejectsMoreThanTenUploadsAndOversizedMultipartRequests() {
+    void rejectsMoreThanTenUploadsAndOversizedInlineArguments() {
         String tooManyFiles = IntStream.range(0, 11)
                 .mapToObj(id -> "{\"id\":" + id + ",\"filename\":\"a.txt\",\"dataBase64\":\"YQ==\"}")
                 .collect(Collectors.joining(",", "[", "]"));
         assertThatThrownBy(() -> create("{}", tooManyFiles))
                 .hasMessage("Discord accepts at most ten files per message");
-        String encoded = "AAAA".repeat((25 * 1024 * 1024) / 3);
-        String almostFullUpload = "[{\"id\":0,\"filename\":\"a.txt\",\"dataBase64\":\"" + encoded + "\"}]";
-        assertThatThrownBy(() -> create("{}", almostFullUpload))
-                .hasMessage("Message exceeds the 25 MiB Discord request limit");
+        String tooLarge = " ".repeat(McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS + 1);
+        assertThatThrownBy(() -> create("{}", tooLarge))
+                .hasMessage("filesJson exceeds the 19,000,000-character inline upload limit");
     }
 
     private static RequestBody create(String payload, String files) {
         return MessagePayload.create(
-                MessagePayload.parseObject(payload, "payloadJson", MessagePayload.MAX_JSON_CHARACTERS), files);
+                MessagePayload.parseObject(payload, "payloadJson", McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS), files);
     }
 
     private static String body(RequestBody body) throws IOException {

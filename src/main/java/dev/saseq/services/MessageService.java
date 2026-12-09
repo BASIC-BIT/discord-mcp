@@ -122,7 +122,8 @@ public class MessageService {
      */
     @Tool(name = "send_message", description = "Send a message using text or a Discord JSON payload. "
             + "Payload sends return the created message as JSON. With crosspost enabled, returns the "
-            + "message ID and publication status. Retry publication with publish_message for that ID.")
+            + "message ID and publication status. If publication is unconfirmed or temporarily failed, "
+            + "retry it with publish_message for that ID.")
     public String sendMessage(@ToolParam(description = "Discord channel ID") String channelId,
                               @ToolParam(description = "Message content for a text-only send",
                                       required = false) String message,
@@ -545,13 +546,9 @@ public class MessageService {
 
     private DataObject createMessage(String channelId, String payloadJson, String filesJson) {
         Map<String, Object> payload = MessagePayload.parseObject(payloadJson, "payloadJson",
-                MessagePayload.MAX_JSON_CHARACTERS);
-        if (payload.get("message_reference") instanceof Map<?, ?> reference
-                && reference.get("channel_id") != null) {
-            String sourceId = DiscordSnowflake.canonicalize(reference.get("channel_id").toString());
-            if (getMessageChannelById(sourceId) == null) {
-                throw new IllegalArgumentException("The message reference must target a guild message channel");
-            }
+                McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS);
+        if (payload.get("message_reference") instanceof Map<?, ?> reference) {
+            validateSendReference(reference);
         }
         DataObject created = messageAction(Route.Messages.SEND_MESSAGE.compile(channelId),
                 MessagePayload.create(payload, filesJson)).complete();
@@ -560,6 +557,24 @@ public class MessageService {
             throw new IllegalStateException("Discord returned a message in a different channel");
         }
         return created;
+    }
+
+    private void validateSendReference(Map<?, ?> reference) {
+        Object type = reference.get("type");
+        if (type != null && !"0".equals(type.toString())) {
+            if (!"1".equals(type.toString())) {
+                throw new IllegalArgumentException("message_reference type must be 0 (reply) or 1 (forward)");
+            }
+            if (!jda.getGatewayIntents().contains(GatewayIntent.MESSAGE_CONTENT)) {
+                throw new IllegalArgumentException("Forwarding requires DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true");
+            }
+        }
+        if (reference.get("channel_id") != null) {
+            String sourceId = DiscordSnowflake.canonicalize(reference.get("channel_id").toString());
+            if (getMessageChannelById(sourceId) == null) {
+                throw new IllegalArgumentException("The message reference must target a guild message channel");
+            }
+        }
     }
 
     private RestAction<DataObject> messageAction(Route.CompiledRoute route, RequestBody body) {

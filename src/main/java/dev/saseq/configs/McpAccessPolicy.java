@@ -1,7 +1,6 @@
 package dev.saseq.configs;
 
 import dev.saseq.DiscordSnowflake;
-import dev.saseq.services.MessagePayload;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import org.springframework.ai.chat.model.ToolContext;
@@ -34,10 +33,9 @@ import java.util.stream.Stream;
 /**
  * Optional deployment guardrails for the generic Discord tool surface.
  *
- * <p>This class deliberately knows nothing about operators, approval workflows, read-versus-write
- * policy, or named Discord servers. Those decisions belong in the MCP client or a policy facade.
- * When configured, this layer only limits which tools are exported and which Discord guilds their
- * declared targets may resolve to. Adding or changing a tool requires an entry in
+ * <p>This class filters tool exports, validates configured guild targets, and enforces explicit
+ * grants for rich message arguments and combined send-and-publish calls. Approval workflows and
+ * operator roles belong in the MCP client. Adding or changing a tool requires an entry in
  * {@code REVIEWED_ARGUMENTS}; see the tool-surface pinning test.</p>
  */
 @Component
@@ -49,6 +47,9 @@ public final class McpAccessPolicy {
     // A 256 KiB emoji becomes at most 349,528 base64 characters. Leave room for a data-URL
     // prefix and encoding variance without allowing multi-megabyte strings the delegate rejects.
     static final int MAX_EMOJI_PAYLOAD_CHARACTERS = 512_000;
+    public static final int MAX_MESSAGE_PAYLOAD_CHARACTERS = 1024 * 1024;
+    // Leave room below the stdio decoder's 20-million-character string limit.
+    public static final int MAX_MESSAGE_FILES_JSON_CHARACTERS = 19_000_000;
     static final int MAX_ORDINARY_ARGUMENT_STRING_CHARACTERS = 16_384;
     static final long MAX_ORDINARY_ARGUMENT_DOCUMENT_CHARACTERS = 1_000_000L;
     private static final int MAX_UNDECLARED_ARGUMENTS_REPORTED = 8;
@@ -64,14 +65,16 @@ public final class McpAccessPolicy {
             "send_file", "download_attachment", "set_guild_scheduled_event_image");
     private static final Set<String> BROADCAST_TOOLS = Set.of("publish_message");
     private static final Set<String> MESSAGE_WRITE_TOOLS = Set.of("send_message", "edit_message");
+    private static final Set<String> RICH_MESSAGE_ARGUMENTS = Set.of(
+            "payloadJson", "filesJson", "embedIndex", "embedPatchJson");
     private static final Set<String> SCALAR_SCHEMA_TYPES = Set.of(
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
-            "send_message.payloadJson", MessagePayload.MAX_JSON_CHARACTERS,
-            "send_message.filesJson", MessagePayload.MAX_FILES_JSON_CHARACTERS,
-            "edit_message.payloadJson", MessagePayload.MAX_JSON_CHARACTERS,
-            "edit_message.filesJson", MessagePayload.MAX_FILES_JSON_CHARACTERS,
+            "send_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
+            "send_message.filesJson", MAX_MESSAGE_FILES_JSON_CHARACTERS,
+            "edit_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
+            "edit_message.filesJson", MAX_MESSAGE_FILES_JSON_CHARACTERS,
             "send_file.fileData", MAX_ARGUMENT_STRING_CHARACTERS);
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
             "add_reaction.channelId",
@@ -269,7 +272,7 @@ public final class McpAccessPolicy {
         this.argumentObjectMapper = createArgumentObjectMapper(objectMapper);
         this.ordinaryArgumentObjectMapper = createOrdinaryArgumentObjectMapper(objectMapper);
         this.messagePayloadMapper = createArgumentObjectMapper(objectMapper,
-                MessagePayload.MAX_JSON_CHARACTERS, MessagePayload.MAX_JSON_CHARACTERS);
+                MAX_MESSAGE_PAYLOAD_CHARACTERS, MAX_MESSAGE_PAYLOAD_CHARACTERS);
         this.allowedGuilds = parseGuildCsv(allowedGuilds);
         this.allowedTools = parseCsv(allowedTools, "DISCORD_MCP_ALLOWED_TOOLS");
         this.defaultGuildId = validateDefaultGuild(this.allowedGuilds, defaultGuildId);
@@ -329,7 +332,7 @@ public final class McpAccessPolicy {
 
     /** A combined send and crosspost needs the same explicit broadcast grant as publish_message. */
     public void requirePublishAccess() {
-        if ((!allowedGuilds.isEmpty() || !allowedTools.isEmpty()) && !allowedTools.contains("publish_message")) {
+        if (!allowedTools.contains("publish_message")) {
             throw new SecurityException("Crossposting requires publish_message in DISCORD_MCP_ALLOWED_TOOLS");
         }
     }
@@ -358,7 +361,16 @@ public final class McpAccessPolicy {
                 .toArray(ToolCallback[]::new);
 
         if (allowedGuilds.isEmpty()) {
-            return ToolCallbackProvider.from(selected);
+            return ToolCallbackProvider.from(Arrays.stream(selected)
+                    .map(callback -> {
+                        ToolDefinition definition = callback.getToolDefinition();
+                        String name = definition.name();
+                        if (!hidesRichArguments(name) && !hidesCrosspost(name)) {
+                            return callback;
+                        }
+                        ToolCallback restricted = new PolicyToolCallback(callback, Set.of());
+                        return restricted.getToolDefinition() == definition ? callback : restricted;
+                    }).toArray(ToolCallback[]::new));
         }
 
         Set<String> unavailableGuilds = allowedGuilds.stream()
@@ -470,7 +482,7 @@ public final class McpAccessPolicy {
         boolean resolvable = declared.contains("guildId")
                 || declared.stream().anyMatch(McpAccessPolicy::isGuildChannelArgument);
         if (resolvable) {
-            return new GuildScopedToolCallback(delegate, declared);
+            return new PolicyToolCallback(delegate, declared);
         }
         if (allowedTools.contains(toolName)) {
             throw startupError("Tool " + toolName
@@ -481,7 +493,7 @@ public final class McpAccessPolicy {
         return null;
     }
 
-    private final class GuildScopedToolCallback implements ToolCallback {
+    private final class PolicyToolCallback implements ToolCallback {
         private final ToolCallback delegate;
         private final ToolDefinition scopedDefinition;
         private final Set<String> declaredArguments;
@@ -490,7 +502,7 @@ public final class McpAccessPolicy {
         private final Map<String, Integer> largePayloadArguments;
         private final boolean ordinaryArguments;
 
-        private GuildScopedToolCallback(ToolCallback delegate, Set<String> declaredArguments) {
+        private PolicyToolCallback(ToolCallback delegate, Set<String> declaredArguments) {
             this.delegate = delegate;
             ToolDefinition delegateDefinition = delegate.getToolDefinition();
             String toolName = delegateDefinition.name();
@@ -517,7 +529,7 @@ public final class McpAccessPolicy {
                                 .max().orElseThrow(),
                         largePayloadArguments.values().stream().mapToLong(Integer::longValue)
                                 .sum() + 100_000L);
-            this.scopedDefinition = createScopedDefinition(delegateDefinition,
+            this.scopedDefinition = createPolicyDefinition(delegateDefinition,
                     defaultGuildId == null && policyArguments.contains("guildId"));
         }
 
@@ -533,12 +545,12 @@ public final class McpAccessPolicy {
 
         @Override
         public String call(String arguments) {
-            return delegate.call(enforceGuildScope(arguments));
+            return delegate.call(allowedGuilds.isEmpty() ? arguments : enforceGuildScope(arguments));
         }
 
         @Override
         public String call(String arguments, ToolContext toolContext) {
-            return delegate.call(enforceGuildScope(arguments), toolContext);
+            return delegate.call(allowedGuilds.isEmpty() ? arguments : enforceGuildScope(arguments), toolContext);
         }
 
         private String enforceGuildScope(String arguments) {
@@ -591,14 +603,31 @@ public final class McpAccessPolicy {
         }
     }
 
-    private ToolDefinition createScopedDefinition(ToolDefinition delegateDefinition,
+    private boolean hidesRichArguments(String toolName) {
+        return !richMessagesEnabled && MESSAGE_WRITE_TOOLS.contains(toolName);
+    }
+
+    private boolean hidesCrosspost(String toolName) {
+        return "send_message".equals(toolName) && !allowedTools.contains("publish_message");
+    }
+
+    private ToolDefinition createPolicyDefinition(ToolDefinition delegateDefinition,
                                                   boolean requireGuildId) {
-        boolean scopedInvite = "create_invite".equals(delegateDefinition.name());
-        if (!scopedInvite && !requireGuildId) {
+        String toolName = delegateDefinition.name();
+        boolean scopedInvite = "create_invite".equals(toolName);
+        boolean hideRich = hidesRichArguments(toolName);
+        boolean hideCrosspost = hidesCrosspost(toolName);
+        if (!scopedInvite && !requireGuildId && !hideRich && !hideCrosspost) {
             return delegateDefinition;
         }
         try {
             ObjectNode schema = (ObjectNode) objectMapper.readTree(delegateDefinition.inputSchema());
+            ObjectNode properties = (ObjectNode) schema.get("properties");
+            boolean removeRich = hideRich && RICH_MESSAGE_ARGUMENTS.stream().anyMatch(properties::has);
+            boolean removeCrosspost = hideCrosspost && properties.has("crosspost");
+            if (!scopedInvite && !requireGuildId && !removeRich && !removeCrosspost) {
+                return delegateDefinition;
+            }
             Set<String> requiredNames = new LinkedHashSet<>();
             JsonNode existingRequired = schema.get("required");
             if (existingRequired != null && existingRequired.isArray()) {
@@ -611,11 +640,22 @@ public final class McpAccessPolicy {
                 requiredNames.add("maxAge");
                 requiredNames.add("maxUses");
             }
+            if (removeRich) {
+                properties.remove(RICH_MESSAGE_ARGUMENTS);
+                requiredNames.removeAll(RICH_MESSAGE_ARGUMENTS);
+                String textArgument = "send_message".equals(toolName) ? "message" : "newMessage";
+                if (properties.has(textArgument)) {
+                    requiredNames.add(textArgument);
+                }
+            }
+            if (removeCrosspost) {
+                properties.remove("crosspost");
+                requiredNames.remove("crosspost");
+            }
             ArrayNode required = schema.putArray("required");
             requiredNames.forEach(required::add);
 
             if (scopedInvite) {
-                ObjectNode properties = (ObjectNode) schema.get("properties");
                 ((ObjectNode) properties.get("maxAge")).put("description",
                         "Duration in seconds before expiry. Required as a positive integer in a "
                                 + "guild-scoped deployment; 0 is rejected.");
