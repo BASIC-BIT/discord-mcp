@@ -128,7 +128,7 @@ class DiscordMcpConfigTest {
         ToolCallbackProvider rawProvider = mock(ToolCallbackProvider.class);
         when(rawProvider.getToolCallbacks()).thenReturn(new org.springframework.ai.tool.ToolCallback[0]);
         McpAccessPolicy policy = new McpAccessPolicy(mock(JDA.class), new ObjectMapper(),
-                "12345678901234567", "missing_tool", "");
+                "12345678901234567", "missing_tool", "", "");
         assertThatThrownBy(() -> DiscordMcpConfig.applyAccessPolicy(policy, rawProvider))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("unknown tools");
@@ -139,7 +139,7 @@ class DiscordMcpConfigTest {
         ToolCallbackProvider rawProvider = mock(ToolCallbackProvider.class);
         when(rawProvider.getToolCallbacks()).thenThrow(new IllegalArgumentException("broken surface"));
         McpAccessPolicy policy = new McpAccessPolicy(mock(JDA.class), new ObjectMapper(),
-                "12345678901234567", "", "");
+                "12345678901234567", "", "", "");
         PrintStream original = System.err;
         ByteArrayOutputStream output = new ByteArrayOutputStream();
 

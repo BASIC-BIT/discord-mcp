@@ -35,7 +35,7 @@ class DiscordLiveIntegrationTest {
                 "DISCORD_GUILD_ID must identify a guild visible to the bot");
 
         userService = new UserService(jda);
-        messageService = new MessageService(jda, new McpAccessPolicy(jda, new ObjectMapper(), "", "", ""));
+        messageService = new MessageService(jda, new McpAccessPolicy(jda, new ObjectMapper(), "", "", "", ""));
     }
 
     @AfterAll

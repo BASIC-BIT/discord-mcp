@@ -50,11 +50,14 @@ import java.util.regex.Pattern;
 
 @Service
 public class MessageService {
+    private static final Set<String> MESSAGE_RECEIPT_FIELDS = Set.of(
+            "id", "channel_id", "flags", "type", "timestamp", "edited_timestamp", "message_reference");
+    private static final Set<String> OWN_MESSAGE_FIELDS = Set.of(
+            "content", "embeds", "components", "attachments", "poll", "sticker_items", "tts",
+            "nonce", "mentions", "mention_roles", "mention_everyone");
+
     private final JDA jda;
     private final McpAccessPolicy accessPolicy;
-
-    @Value("${DISCORD_MCP_ENABLE_RICH_MESSAGES:false}")
-    boolean richMessagesEnabled;
 
     /**
      * The only directory {@code send_file} may read local paths from. Unset disables local
@@ -138,7 +141,7 @@ public class MessageService {
         }
         requirePayloadForFiles(payloadJson, filesJson);
         if (payloadJson != null) {
-            requireRichMessages();
+            accessPolicy.requireRichMessages();
         }
         if (Boolean.TRUE.equals(crosspost)) {
             accessPolicy.requirePublishAccess();
@@ -151,7 +154,11 @@ public class MessageService {
             return sendAndPublish(announcement, body, filesJson, payloadJson != null);
         }
         if (payloadJson != null) {
-            return createMessage(DiscordSnowflake.canonicalize(channelId), payloadJson, filesJson).toString();
+            String targetId = DiscordSnowflake.canonicalize(channelId);
+            if (getMessageChannelById(targetId) == null) {
+                throw new IllegalArgumentException("Channel not found by channelId");
+            }
+            return messageReceipt(createMessage(targetId, payloadJson, filesJson)).toString();
         }
 
         MessageChannel channel = getMessageChannelById(channelId);
@@ -417,12 +424,17 @@ public class MessageService {
         }
         requirePayloadForFiles(payloadJson, filesJson);
         if (payloadJson != null || embedIndex != null) {
-            requireRichMessages();
+            accessPolicy.requireRichMessages();
         }
         if (payloadJson != null) {
-            return messageAction(Route.Messages.EDIT_MESSAGE.compile(DiscordSnowflake.canonicalize(channelId),
+            String targetId = DiscordSnowflake.canonicalize(channelId);
+            if (getMessageChannelById(targetId) == null) {
+                throw new IllegalArgumentException("Channel not found by channelId");
+            }
+            DataObject edited = messageAction(Route.Messages.EDIT_MESSAGE.compile(targetId,
                     DiscordSnowflake.canonicalize(messageId)), MessagePayload.edit(payloadJson, filesJson))
-                    .complete().toString();
+                    .complete();
+            return messageReceipt(edited).toString();
         }
         if (embedIndex != null) {
             return editMessageEmbed(channelId, messageId, embedIndex, embedPatchJson);
@@ -441,7 +453,7 @@ public class MessageService {
     }
 
     private String editMessageEmbed(String channelId, String messageId, int embedIndex, String embedPatchJson) {
-        Map<String, Object> patch = DataObject.fromJson(embedPatchJson).toMap();
+        Map<String, Object> patch = MessagePayload.parseObject(embedPatchJson, "embedPatchJson", 16_384);
         if (patch.isEmpty()) {
             throw new IllegalArgumentException("Provide at least one embed property to edit");
         }
@@ -512,12 +524,6 @@ public class MessageService {
                 });
     }
 
-    private void requireRichMessages() {
-        if (!richMessagesEnabled) {
-            throw new IllegalArgumentException("Rich message arguments require DISCORD_MCP_ENABLE_RICH_MESSAGES=true");
-        }
-    }
-
     private static void requirePayloadForFiles(String payloadJson, String filesJson) {
         if (filesJson != null && payloadJson == null) {
             throw new IllegalArgumentException("filesJson requires payloadJson");
@@ -525,8 +531,17 @@ public class MessageService {
     }
 
     private DataObject createMessage(String channelId, String payloadJson, String filesJson) {
+        Map<String, Object> payload = MessagePayload.parseObject(payloadJson, "payloadJson",
+                MessagePayload.MAX_JSON_CHARACTERS);
+        if (payload.get("message_reference") instanceof Map<?, ?> reference
+                && reference.get("channel_id") != null) {
+            String sourceId = DiscordSnowflake.canonicalize(reference.get("channel_id").toString());
+            if (getMessageChannelById(sourceId) == null) {
+                throw new IllegalArgumentException("The message reference must target a guild message channel");
+            }
+        }
         DataObject created = messageAction(Route.Messages.SEND_MESSAGE.compile(channelId),
-                MessagePayload.create(payloadJson, filesJson)).complete();
+                MessagePayload.create(payload, filesJson)).complete();
         // An enforced nonce can return a previously created message.
         if (!channelId.equals(created.getString("channel_id"))) {
             throw new IllegalStateException("Discord returned a message in a different channel");
@@ -535,7 +550,18 @@ public class MessageService {
     }
 
     private RestAction<DataObject> messageAction(Route.CompiledRoute route, RequestBody body) {
+        // Use JDA's rate limiter for Discord payload fields and responses the pinned JDA version cannot model.
         return new RestActionImpl<>(jda, route, body, (response, request) -> response.getObject());
+    }
+
+    private DataObject messageReceipt(DataObject message) {
+        DataObject receipt = DataObject.empty();
+        MESSAGE_RECEIPT_FIELDS.forEach(field -> message.opt(field).ifPresent(value -> receipt.put(field, value)));
+        if (!message.isNull("author")
+                && jda.getSelfUser().getId().equals(message.getObject("author").getString("id", ""))) {
+            OWN_MESSAGE_FIELDS.forEach(field -> message.opt(field).ifPresent(value -> receipt.put(field, value)));
+        }
+        return receipt;
     }
 
     private String sendAndPublish(NewsChannel announcement, String payloadJson, String filesJson, boolean fullMessage) {
@@ -571,7 +597,7 @@ public class MessageService {
                 .put("content", created.getString("content", "")).put("flags", latest.getLong("flags", 0))
                 .put("publication", publication);
         if (fullMessage) {
-            result.put("message", latest);
+            result.put("message", messageReceipt(latest));
         }
         return result.toString();
     }

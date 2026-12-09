@@ -1,9 +1,9 @@
 package dev.saseq.configs;
 
 import dev.saseq.DiscordSnowflake;
+import dev.saseq.services.MessagePayload;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
-import net.dv8tion.jda.api.utils.data.DataObject;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -49,8 +49,6 @@ public final class McpAccessPolicy {
     // A 256 KiB emoji becomes at most 349,528 base64 characters. Leave room for a data-URL
     // prefix and encoding variance without allowing multi-megabyte strings the delegate rejects.
     static final int MAX_EMOJI_PAYLOAD_CHARACTERS = 512_000;
-    private static final int MAX_MESSAGE_PAYLOAD_CHARACTERS = 25 * 1024 * 1024;
-    private static final int MAX_MESSAGE_FILES_CHARACTERS = 35_100_000;
     static final int MAX_ORDINARY_ARGUMENT_STRING_CHARACTERS = 16_384;
     static final long MAX_ORDINARY_ARGUMENT_DOCUMENT_CHARACTERS = 1_000_000L;
     private static final int MAX_UNDECLARED_ARGUMENTS_REPORTED = 8;
@@ -65,14 +63,15 @@ public final class McpAccessPolicy {
     private static final Set<String> FILESYSTEM_TOOLS = Set.of(
             "send_file", "download_attachment", "set_guild_scheduled_event_image");
     private static final Set<String> BROADCAST_TOOLS = Set.of("publish_message");
+    private static final Set<String> MESSAGE_WRITE_TOOLS = Set.of("send_message", "edit_message");
     private static final Set<String> SCALAR_SCHEMA_TYPES = Set.of(
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
-            "send_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
-            "send_message.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
-            "edit_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
-            "edit_message.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
+            "send_message.payloadJson", MessagePayload.MAX_JSON_CHARACTERS,
+            "send_message.filesJson", MessagePayload.MAX_FILES_JSON_CHARACTERS,
+            "edit_message.payloadJson", MessagePayload.MAX_JSON_CHARACTERS,
+            "edit_message.filesJson", MessagePayload.MAX_FILES_JSON_CHARACTERS,
             "send_file.fileData", MAX_ARGUMENT_STRING_CHARACTERS);
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
             "add_reaction.channelId",
@@ -252,23 +251,30 @@ public final class McpAccessPolicy {
     private final ObjectMapper objectMapper;
     private final ObjectMapper argumentObjectMapper;
     private final ObjectMapper ordinaryArgumentObjectMapper;
+    private final ObjectMapper messagePayloadMapper;
     private final Set<String> allowedGuilds;
     private final Set<String> allowedTools;
     private final String defaultGuildId;
+    private final boolean richMessagesEnabled;
 
     public McpAccessPolicy(
             JDA jda,
             ObjectMapper objectMapper,
             @Value("${DISCORD_MCP_ALLOWED_GUILDS:}") String allowedGuilds,
             @Value("${DISCORD_MCP_ALLOWED_TOOLS:}") String allowedTools,
-            @Value("${DISCORD_GUILD_ID:}") String defaultGuildId) {
+            @Value("${DISCORD_GUILD_ID:}") String defaultGuildId,
+            @Value("${DISCORD_MCP_ENABLE_RICH_MESSAGES:}") String enableRichMessages) {
         this.jda = jda;
         this.objectMapper = objectMapper;
         this.argumentObjectMapper = createArgumentObjectMapper(objectMapper);
         this.ordinaryArgumentObjectMapper = createOrdinaryArgumentObjectMapper(objectMapper);
+        this.messagePayloadMapper = createArgumentObjectMapper(objectMapper,
+                MessagePayload.MAX_JSON_CHARACTERS, MessagePayload.MAX_JSON_CHARACTERS);
         this.allowedGuilds = parseGuildCsv(allowedGuilds);
         this.allowedTools = parseCsv(allowedTools, "DISCORD_MCP_ALLOWED_TOOLS");
         this.defaultGuildId = validateDefaultGuild(this.allowedGuilds, defaultGuildId);
+        this.richMessagesEnabled = DiscordMcpConfig.parseBooleanOptIn(enableRichMessages,
+                "DISCORD_MCP_ENABLE_RICH_MESSAGES");
     }
 
     static void validateConfiguration(String allowedGuilds, String allowedTools,
@@ -325,6 +331,12 @@ public final class McpAccessPolicy {
     public void requirePublishAccess() {
         if ((!allowedGuilds.isEmpty() || !allowedTools.isEmpty()) && !allowedTools.contains("publish_message")) {
             throw new SecurityException("Crossposting requires publish_message in DISCORD_MCP_ALLOWED_TOOLS");
+        }
+    }
+
+    public void requireRichMessages() {
+        if (!richMessagesEnabled) {
+            throw new IllegalArgumentException("Rich message arguments require DISCORD_MCP_ENABLE_RICH_MESSAGES=true");
         }
     }
 
@@ -483,6 +495,7 @@ public final class McpAccessPolicy {
             ToolDefinition delegateDefinition = delegate.getToolDefinition();
             String toolName = delegateDefinition.name();
             this.declaredArguments = declaredArguments;
+            boolean messageWrite = MESSAGE_WRITE_TOOLS.contains(toolName);
             Set<String> selected = declaredArguments.stream()
                     .filter(field -> "guildId".equals(field) || isGuildChannelArgument(field))
                     .collect(Collectors.toCollection(LinkedHashSet::new));
@@ -490,11 +503,12 @@ public final class McpAccessPolicy {
                 selected.add("maxAge");
                 selected.add("maxUses");
             }
-            if ("send_message".equals(toolName) && declaredArguments.contains("payloadJson")) {
+            if (messageWrite && richMessagesEnabled && declaredArguments.contains("payloadJson")) {
                 selected.add("payloadJson");
             }
             this.policyArguments = Set.copyOf(selected);
-            this.largePayloadArguments = largePayloadArguments(toolName, declaredArguments);
+            this.largePayloadArguments = messageWrite && !richMessagesEnabled
+                    ? Map.of() : largePayloadArguments(toolName, declaredArguments);
             this.ordinaryArguments = largePayloadArguments.isEmpty();
             this.policyArgumentObjectMapper = ordinaryArguments
                     ? ordinaryArgumentObjectMapper
@@ -670,21 +684,54 @@ public final class McpAccessPolicy {
 
     private Set<String> referencedMessageGuilds(TargetArgument payload) {
         if (payload == null || payload.token() != JsonToken.VALUE_STRING) {
-            throw new IllegalArgumentException("payloadJson must contain a Discord message JSON object");
+            throw new IllegalArgumentException("payloadJson must be a valid JSON object");
         }
-        DataObject body = DataObject.fromJson(payload.text());
-        if (body.isNull("message_reference")) {
-            return Set.of();
-        }
-        DataObject reference = body.getObject("message_reference");
         Map<String, TargetArgument> targets = new LinkedHashMap<>();
-        if (!reference.isNull("channel_id")) {
-            targets.put("channelId", new TargetArgument(JsonToken.VALUE_STRING, reference.getString("channel_id")));
-        }
-        if (!reference.isNull("guild_id")) {
-            targets.put("guildId", new TargetArgument(JsonToken.VALUE_STRING, reference.getString("guild_id")));
+        try (JsonParser parser = messagePayloadMapper.tokenStreamFactory().createParser(payload.text())) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                throw new IllegalArgumentException("payloadJson must be a valid JSON object");
+            }
+            while (parser.nextToken() == JsonToken.PROPERTY_NAME) {
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("message_reference".equals(field) && value != JsonToken.VALUE_NULL) {
+                    readMessageReference(parser, targets);
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (parser.currentToken() != JsonToken.END_OBJECT || parser.nextToken() != null) {
+                throw new IllegalArgumentException("payloadJson must contain one JSON object");
+            }
+        } catch (RuntimeException error) {
+            throw new IllegalArgumentException("payloadJson must be a valid JSON object with a valid message_reference", error);
         }
         return resolveGuildIds(targets, targets.keySet());
+    }
+
+    private static void readMessageReference(JsonParser parser, Map<String, TargetArgument> targets) {
+        if (parser.currentToken() != JsonToken.START_OBJECT) {
+            throw new IllegalArgumentException("message_reference must be an object");
+        }
+        while (parser.nextToken() == JsonToken.PROPERTY_NAME) {
+            String argument = switch (parser.currentName()) {
+                case "channel_id" -> "channelId";
+                case "guild_id" -> "guildId";
+                default -> null;
+            };
+            JsonToken token = parser.nextToken();
+            if (argument != null && token != JsonToken.VALUE_NULL) {
+                if (token != JsonToken.VALUE_STRING && token != JsonToken.VALUE_NUMBER_INT) {
+                    throw new IllegalArgumentException("message_reference IDs must be Discord snowflakes");
+                }
+                // Discord payload IDs may be strings or integers. The scope resolver expects strings.
+                targets.put(argument, new TargetArgument(JsonToken.VALUE_STRING, parser.getText()));
+            }
+            parser.skipChildren();
+        }
+        if (parser.currentToken() != JsonToken.END_OBJECT) {
+            throw new IllegalArgumentException("message_reference must be an object");
+        }
     }
 
     private ParsedPolicyArguments parsePolicyArguments(
@@ -739,6 +786,7 @@ public final class McpAccessPolicy {
                         throw new IllegalArgumentException(field
                                 + " must be a JSON scalar value");
                     }
+                    consumeArgumentValue(parser, field, largePayloadArguments.get(field));
                     if (policyArguments.contains(field)) {
                         // Jackson must decode a string token to report its length. The global read
                         // constraint still bounds that allocation before this target-specific cap.
@@ -753,7 +801,6 @@ public final class McpAccessPolicy {
                                 ? parser.getText() : null;
                         parsed.put(field, new TargetArgument(valueToken, text));
                     }
-                    consumeArgumentValue(parser, field, largePayloadArguments.get(field));
                 }
                 if (parser.nextToken() != null) {
                     throw new IllegalArgumentException("Tool arguments must contain one JSON object");

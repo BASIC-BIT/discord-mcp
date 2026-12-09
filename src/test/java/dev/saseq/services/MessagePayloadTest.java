@@ -5,13 +5,26 @@ import okhttp3.MultipartBody;
 import okhttp3.RequestBody;
 import okio.Buffer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MessagePayloadTest {
+    @Test
+    void payloadFieldsArePinnedForGuildScopeReview() {
+        assertThat(MessagePayload.CREATE_FIELDS).containsExactlyInAnyOrder("content", "nonce", "tts",
+                "embeds", "allowed_mentions", "message_reference", "components", "sticker_ids",
+                "attachments", "flags", "enforce_nonce", "poll", "shared_client_theme");
+        assertThat(MessagePayload.EDIT_FIELDS).containsExactlyInAnyOrder(
+                "content", "embeds", "flags", "allowed_mentions", "components", "attachments");
+    }
+
     @Test
     void forwardsTheCreatePayloadWithDiscordFieldNames() throws IOException {
         String payload = """
@@ -23,7 +36,7 @@ class MessagePayloadTest {
                  "poll":{"question":{"text":"Ready?"}},"shared_client_theme":{}}
                 """;
 
-        assertThat(DataObject.fromJson(body(MessagePayload.create(payload, null))).toMap())
+        assertThat(DataObject.fromJson(body(create(payload, null))).toMap())
                 .isEqualTo(DataObject.fromJson(payload).toMap());
     }
 
@@ -56,9 +69,45 @@ class MessagePayloadTest {
     void rejectsUnsupportedFieldsAndDuplicateUploadIndexes() {
         assertThatThrownBy(() -> MessagePayload.edit("{\"poll\":{}}", null))
                 .hasMessage("Unsupported Discord message field: poll");
-        assertThatThrownBy(() -> MessagePayload.create("{}", """
+        assertThatThrownBy(() -> create("{}", """
                 [{"id":0,"filename":"a","dataBase64":"YQ=="},{"id":0,"filename":"b","dataBase64":"Yg=="}]
                 """)).hasMessage("Upload IDs must be unique");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  ", "{", "[]", "{} {}"})
+    void malformedPayloadNamesItsArgument(String json) {
+        assertThatThrownBy(() -> create(json, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("payloadJson");
+    }
+
+    @Test
+    void malformedUploadsNameTheirArgument() {
+        assertThatThrownBy(() -> create("{}", ""))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("filesJson");
+        assertThatThrownBy(() -> create("{}", "[1]"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("filesJson");
+        assertThatThrownBy(() -> create("{}", """
+                [{"id":0,"filename":"a.txt","dataBase64":"!"}]
+                """)).hasMessage("Upload dataBase64 must be valid base64");
+    }
+
+    @Test
+    void rejectsMoreThanTenUploadsAndOversizedMultipartRequests() {
+        String tooManyFiles = IntStream.range(0, 11)
+                .mapToObj(id -> "{\"id\":" + id + ",\"filename\":\"a.txt\",\"dataBase64\":\"YQ==\"}")
+                .collect(Collectors.joining(",", "[", "]"));
+        assertThatThrownBy(() -> create("{}", tooManyFiles))
+                .hasMessage("Discord accepts at most ten files per message");
+        String encoded = "AAAA".repeat((25 * 1024 * 1024) / 3);
+        String almostFullUpload = "[{\"id\":0,\"filename\":\"a.txt\",\"dataBase64\":\"" + encoded + "\"}]";
+        assertThatThrownBy(() -> create("{}", almostFullUpload))
+                .hasMessage("Message exceeds the 25 MiB Discord request limit");
+    }
+
+    private static RequestBody create(String payload, String files) {
+        return MessagePayload.create(
+                MessagePayload.parseObject(payload, "payloadJson", MessagePayload.MAX_JSON_CHARACTERS), files);
     }
 
     private static String body(RequestBody body) throws IOException {

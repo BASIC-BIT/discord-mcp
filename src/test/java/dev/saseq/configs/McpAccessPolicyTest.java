@@ -20,6 +20,8 @@ import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -922,14 +924,15 @@ class McpAccessPolicyTest {
         assertThat(McpAccessPolicy.isGuildChannelArgument("userId")).isFalse();
     }
 
-    @Test
-    void rawMessageReferencesCannotReadFromOutsideTheAllowedGuild() {
+    @ParameterizedTest
+    @ValueSource(strings = {"send_message", "edit_message"})
+    void rawMessageReferencesCannotReadFromOutsideTheAllowedGuild(String toolName) {
         JDA jda = mock(JDA.class);
         stubChannel(jda, CHANNEL, ALLOWED_GUILD);
         stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
         AtomicReference<String> forwarded = new AtomicReference<>();
-        ToolCallback tool = policy(jda, ALLOWED_GUILD, "send_message", "")
-                .apply(ToolCallbackProvider.from(callback("send_message",
+        ToolCallback tool = new McpAccessPolicy(jda, new ObjectMapper(), ALLOWED_GUILD, toolName, "", "true")
+                .apply(ToolCallbackProvider.from(callback(toolName,
                         schema("channelId", "payloadJson", "filesJson"), forwarded))).getToolCallbacks()[0];
         ObjectMapper json = new ObjectMapper();
         String reference = """
@@ -944,6 +947,29 @@ class McpAccessPolicyTest {
                 "payloadJson", reference.formatted(CHANNEL)));
         tool.call(allowed);
         assertThat(forwarded.get()).isEqualTo(allowed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"send_message", "edit_message"})
+    void messagePayloadBudgetIsGrantedOnlyWhenRichMessagesAreEnabled(String toolName) {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        AtomicReference<String> received = new AtomicReference<>();
+        var provider = ToolCallbackProvider.from(callback(toolName,
+                schema("channelId", "payloadJson", "filesJson"), received));
+        var arguments = new ObjectMapper();
+        String payload = "{\"content\":\"" + "a".repeat(20_000) + "\"}";
+        String call = arguments.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", payload));
+        ToolCallback disabled = only(policy(jda, ALLOWED_GUILD, toolName, "").apply(provider));
+        assertThatThrownBy(() -> disabled.call(call)).hasMessageContaining("maximum supported size");
+        assertThat(received.get()).isNull();
+
+        ToolCallback enabled = only(new McpAccessPolicy(jda, arguments, ALLOWED_GUILD, toolName, "", "true").apply(provider));
+        enabled.call(call);
+        assertThat(received.get()).isEqualTo(call);
+        assertThatThrownBy(() -> enabled.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", " ".repeat(dev.saseq.services.MessagePayload.MAX_JSON_CHARACTERS + 1)))))
+                .hasMessageContaining("payloadJson exceeds the maximum supported size");
     }
 
     @Test
@@ -997,7 +1023,7 @@ class McpAccessPolicyTest {
 
     private static McpAccessPolicy policy(JDA jda, String guilds, String tools,
                                           String defaultGuild) {
-        return new McpAccessPolicy(jda, new ObjectMapper(), guilds, tools, defaultGuild);
+        return new McpAccessPolicy(jda, new ObjectMapper(), guilds, tools, defaultGuild, "");
     }
 
     private static void stubChannel(JDA jda, String channelId, String guildId) {

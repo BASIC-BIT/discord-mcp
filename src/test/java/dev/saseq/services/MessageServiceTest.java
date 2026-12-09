@@ -3,6 +3,7 @@ package dev.saseq.services;
 import dev.saseq.configs.McpAccessPolicy;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.entities.EmbedType;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.MessageHistory;
@@ -29,6 +30,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -741,6 +743,7 @@ class MessageServiceTest {
 
     @Test
     void rejectsConflictingOrDisabledArgumentsBeforeContactingDiscord() {
+        messageService = new MessageService(jda, new McpAccessPolicy(jda, new ObjectMapper(), "", "", "", ""));
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", "{}", null, null))
                 .hasMessageContaining("exactly one");
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", null, "[]", null))
@@ -764,6 +767,50 @@ class MessageServiceTest {
         assertThatThrownBy(() -> service.sendMessage(CHANNEL_ID, "text", null, null, true))
                 .isInstanceOf(SecurityException.class);
         verifyNoInteractions(jda);
+    }
+
+    @Test
+    void richMessagesRequireTheSameGuildMessageChannelAsText() {
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, "{}", null, null))
+                .hasMessage("Channel not found by channelId");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{}", null, null, null))
+                .hasMessage("Channel not found by channelId");
+    }
+
+    @Test
+    void richSendRequiresExplicitReferencesToUseGuildMessageChannels() {
+        stubChannel();
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, """
+                {"message_reference":{"type":1,"channel_id":"111111111111111111","message_id":"456789012345678901"}}
+                """, null, null)).hasMessage("The message reference must target a guild message channel");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    void richWriteReceiptsHideReferencedMessagesAndIncludeOnlyOwnContent(boolean ownMessage) {
+        stubChannel();
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        when(bot.getId()).thenReturn("111");
+        DataObject discordMessage = DataObject.fromJson("""
+                {"id":"456789012345678901","channel_id":"345678901234567890","flags":4,
+                 "author":{"id":"%s"},"content":"top-level text","embeds":[{"title":"Agenda"}],
+                 "referenced_message":{"content":"unrelated reply"},
+                 "message_snapshots":[{"message":{"content":"unrelated forward"}}]}
+                """.formatted(ownMessage ? "111" : "222"));
+        try (var actions = mockConstruction(RestActionImpl.class,
+                (action, call) -> when(action.complete()).thenReturn(discordMessage))) {
+            String receipt = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{\"flags\":4}",
+                    null, null, null);
+            assertThat(receipt).doesNotContain("referenced_message", "message_snapshots", "unrelated");
+            DataObject result = DataObject.fromJson(receipt);
+            assertThat(result.getString("id")).isEqualTo(MESSAGE_ID);
+            assertThat(result.getInt("flags")).isEqualTo(4);
+            assertThat(result.isNull("content")).isEqualTo(!ownMessage);
+            assertThat(result.isNull("embeds")).isEqualTo(!ownMessage);
+            assertThat(actions.constructed()).hasSize(1);
+        }
     }
 
     @ParameterizedTest
@@ -887,7 +934,6 @@ class MessageServiceTest {
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void editsOnlyTheSelectedEmbedAndKeepsUnspecifiedProperties() {
-        messageService.richMessagesEnabled = true;
         MessageEmbed first = new EmbedBuilder().setTitle("First").build();
         MessageEmbed second = new EmbedBuilder().setTitle("Old", "https://example.com/agenda")
                 .setDescription("Old description").setFooter("Keep this").build();
@@ -925,7 +971,6 @@ class MessageServiceTest {
 
     @Test
     void refusesToEditAnEmbedAuthoredByAnotherUser() {
-        messageService.richMessagesEnabled = true;
         SelfUser bot = mock(SelfUser.class);
         when(bot.getIdLong()).thenReturn(123L);
         when(jda.getSelfUser()).thenReturn(bot);
@@ -938,6 +983,42 @@ class MessageServiceTest {
                 CHANNEL_ID, MESSAGE_ID, null, null, null, 0, "{\"title\":\"New\"}"))
                 .hasMessage("Only messages authored by this bot can be edited");
         verify(message, never()).editMessageEmbeds(any(List.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "index, Embed index is outside",
+            "type, non-rich embeds",
+            "length, combined embed text",
+            "url, same URL"
+    })
+    void preventsAnEmbedPatchFromChangingOrDroppingSiblings(String refusal, String expected) {
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        MessageEmbed target = new EmbedBuilder().setTitle("Old", "https://example.com/agenda").build();
+        MessageEmbed sibling = mock(MessageEmbed.class);
+        when(sibling.getType()).thenReturn(refusal.equals("type") ? EmbedType.VIDEO : EmbedType.RICH);
+        if (refusal.equals("length")) {
+            when(sibling.getLength()).thenReturn(6000);
+        }
+        if (refusal.equals("url")) {
+            when(sibling.getUrl()).thenReturn(target.getUrl());
+        }
+        when(message.getEmbeds()).thenReturn(List.of(target, sibling));
+
+        int index = refusal.equals("index") ? 2 : 0;
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID,
+                null, null, null, index, "{\"title\":\"New\"}")).hasMessageContaining(expected);
+        verify(message, never()).editMessageEmbeds(any(List.class));
+    }
+
+    @Test
+    void malformedEmbedPatchNamesItsArgument() {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, ""))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("embedPatchJson");
+        verifyNoInteractions(jda);
     }
 
     @SuppressWarnings("unchecked")

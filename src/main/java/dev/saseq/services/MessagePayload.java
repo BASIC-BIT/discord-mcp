@@ -1,72 +1,107 @@
 package dev.saseq.services;
 
 import dev.saseq.DiscordSnowflake;
-import net.dv8tion.jda.api.utils.data.DataArray;
-import net.dv8tion.jda.api.utils.data.DataObject;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.RequestBody;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-final class MessagePayload {
+public final class MessagePayload {
+    public static final int MAX_JSON_CHARACTERS = 1024 * 1024;
+    public static final int MAX_FILES_JSON_CHARACTERS = 35_100_000;
     private static final int MAX_REQUEST_BYTES = 25 * 1024 * 1024;
-    private static final int MAX_FILES_JSON_CHARACTERS = 35_100_000;
     private static final MediaType JSON = MediaType.get("application/json");
     private static final MediaType OCTET_STREAM = MediaType.get("application/octet-stream");
-    private static final Set<String> CREATE_FIELDS = Set.of(
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder(JsonFactory.builder()
+                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                    .streamReadConstraints(StreamReadConstraints.builder()
+                            .maxStringLength(MAX_FILES_JSON_CHARACTERS)
+                            .maxNestingDepth(64)
+                            .build())
+                    .build())
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
+    static final Set<String> CREATE_FIELDS = Set.of(
             "content", "nonce", "tts", "embeds", "allowed_mentions", "message_reference",
             "components", "sticker_ids", "attachments", "flags", "enforce_nonce", "poll",
             "shared_client_theme");
-    private static final Set<String> EDIT_FIELDS = Set.of(
+    static final Set<String> EDIT_FIELDS = Set.of(
             "content", "embeds", "flags", "allowed_mentions", "components", "attachments");
 
     private MessagePayload() {
     }
 
-    static RequestBody create(String payloadJson, String filesJson) {
-        return build(payloadJson, filesJson, CREATE_FIELDS);
+    static RequestBody create(Map<String, Object> payload, String filesJson) {
+        return build(payload, filesJson, CREATE_FIELDS);
     }
 
     static RequestBody edit(String payloadJson, String filesJson) {
-        return build(payloadJson, filesJson, EDIT_FIELDS);
+        return build(parseObject(payloadJson, "payloadJson", MAX_JSON_CHARACTERS), filesJson, EDIT_FIELDS);
     }
 
-    private static RequestBody build(String payloadJson, String filesJson, Set<String> fields) {
-        if (payloadJson == null || payloadJson.length() > MAX_REQUEST_BYTES) {
-            throw new IllegalArgumentException("Provide a Discord message JSON object within 25 MiB");
-        }
-        DataObject payload = DataObject.fromJson(payloadJson);
-        for (String key : payload.keys()) {
+    private static RequestBody build(Map<String, Object> payload, String filesJson, Set<String> fields) {
+        for (String key : payload.keySet()) {
             if (!fields.contains(key)) {
                 throw new IllegalArgumentException("Unsupported Discord message field: " + key);
             }
         }
-        RequestBody json = RequestBody.create(payload.toString(), JSON);
+        RequestBody json = RequestBody.create(JSON_MAPPER.writeValueAsString(payload), JSON);
         return withinRequestLimit(filesJson == null ? json : multipart(json, filesJson));
+    }
+
+    static Map<String, Object> parseObject(String value, String argument, int maxCharacters) {
+        if (value == null || value.length() > maxCharacters) {
+            throw new IllegalArgumentException(argument + " must be a JSON object within "
+                    + maxCharacters + " characters");
+        }
+        return parse(value, argument + " must be a valid JSON object", new TypeReference<>() {});
+    }
+
+    private static <T> T parse(String json, String errorMessage, TypeReference<T> type) {
+        try {
+            T parsed = JSON_MAPPER.readValue(json, type);
+            if (parsed != null) {
+                return parsed;
+            }
+        } catch (JacksonException error) {
+            throw new IllegalArgumentException(errorMessage, error);
+        }
+        throw new IllegalArgumentException(errorMessage);
     }
 
     private static RequestBody multipart(RequestBody json, String filesJson) {
         if (filesJson.length() > MAX_FILES_JSON_CHARACTERS) {
             throw new IllegalArgumentException("Encoded uploads exceed the Discord request limit");
         }
-        DataArray files = DataArray.fromJson(filesJson);
-        if (files.length() == 0) {
+        List<Map<String, Object>> files = parse(filesJson, "filesJson must be a valid JSON array of uploads",
+                new TypeReference<List<Map<String, Object>>>() {});
+        if (files.isEmpty()) {
             return json;
         }
-        if (files.length() > 10) {
+        if (files.size() > 10) {
             throw new IllegalArgumentException("Discord accepts at most ten files per message");
         }
         MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("payload_json", null, json);
         Set<String> indexes = new HashSet<>();
         long totalFileBytes = 0;
-        for (int i = 0; i < files.length(); i++) {
-            Map<String, Object> file = files.getObject(i).toMap();
+        for (Map<String, Object> file : files) {
+            if (file == null) {
+                throw new IllegalArgumentException("Each filesJson entry must be a JSON object");
+            }
             String id = String.valueOf(file.get("id"));
             if (!DiscordSnowflake.isUnsignedValue(id)) {
                 throw new IllegalArgumentException("Upload IDs must be nonnegative integers");
@@ -82,7 +117,12 @@ final class MessagePayload {
             if (!(file.get("dataBase64") instanceof String base64)) {
                 throw new IllegalArgumentException("Each upload needs a dataBase64 string");
             }
-            byte[] bytes = Base64.getDecoder().decode(base64);
+            byte[] bytes;
+            try {
+                bytes = Base64.getDecoder().decode(base64);
+            } catch (IllegalArgumentException error) {
+                throw new IllegalArgumentException("Upload dataBase64 must be valid base64", error);
+            }
             totalFileBytes += bytes.length;
             if (totalFileBytes > MAX_REQUEST_BYTES) {
                 throw new IllegalArgumentException("Uploads exceed the 25 MiB Discord request limit");

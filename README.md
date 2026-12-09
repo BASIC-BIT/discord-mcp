@@ -283,10 +283,16 @@ Upgrade note: `DISCORD_MCP_CACHE_ALL_MEMBERS` previously accepted Spring's relax
 values. Before upgrading, replace `1`/`yes`/`on` with `true` and `0`/`no`/`off` with `false`;
 those previously accepted values now fail startup.
 
-Set `DISCORD_MCP_ENABLE_RICH_MESSAGES=true` to allow `payloadJson` and optional `filesJson` on
-`send_message` and `edit_message`, or `embedIndex` and `embedPatchJson` on `edit_message`.
-Payload calls return Discord's message JSON. In an edit, omitted fields are kept and supplied arrays
-replace the corresponding lists. Use the embed patch to change one embed and keep its siblings.
+Rich messages are off by default. Set `DISCORD_MCP_ENABLE_RICH_MESSAGES=true` to allow
+`payloadJson` and optional `filesJson` on the permitted `send_message` and `edit_message` tools.
+These arguments use the same guild message channels as text. Leave the setting off for text-only
+deployments. Payload calls return a JSON receipt with the message ID, flags, and the bot's own
+message content. Reply and forward receipts omit the source message body.
+
+In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use
+`embedIndex` and `embedPatchJson` to change one embed and keep its siblings. Rich payloads allow
+up to 1 MiB of JSON characters and a 25 MiB total Discord request including multipart uploads.
+`send_file` has its own attachment limit.
 
 For announcement channels, `send_message` with `crosspost: true` returns the created message ID
 and a separate publication status. If publication fails or is unconfirmed, retry with
