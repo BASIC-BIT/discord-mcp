@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.configs.McpAccessPolicy;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Message;
@@ -12,16 +13,20 @@ import net.dv8tion.jda.api.entities.channel.concrete.NewsChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
 import net.dv8tion.jda.api.requests.RestAction;
+import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.requests.restaction.MessageCreateAction;
 import net.dv8tion.jda.api.requests.restaction.MessageEditAction;
 import net.dv8tion.jda.api.utils.FileUpload;
+import net.dv8tion.jda.api.utils.data.DataObject;
+import net.dv8tion.jda.internal.requests.RestActionImpl;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.ArgumentCaptor;
 
@@ -41,10 +46,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MessageServiceTest {
@@ -59,7 +67,7 @@ class MessageServiceTest {
     @BeforeEach
     void setUp() {
         jda = mock(JDA.class);
-        messageService = new MessageService(jda);
+        messageService = new MessageService(jda, mock(McpAccessPolicy.class));
     }
 
     @Test
@@ -710,6 +718,101 @@ class MessageServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void textSendAndEditKeepTheirOriginalResponses() {
+        TextChannel channel = stubChannel();
+        Message message = mock(Message.class);
+        MessageCreateAction send = mock(MessageCreateAction.class);
+        when(channel.sendMessage("hello")).thenReturn(send);
+        when(send.complete()).thenReturn(message);
+        when(message.getJumpUrl()).thenReturn(JUMP_URL);
+        assertThat(messageService.sendMessage(CHANNEL_ID, "hello", null, null, null))
+                .isEqualTo("Message sent successfully. Message link: " + JUMP_URL);
+
+        RestAction<Message> retrieve = mock(RestAction.class);
+        when(channel.retrieveMessageById(MESSAGE_ID)).thenReturn(retrieve);
+        when(retrieve.complete()).thenReturn(message);
+        MessageEditAction edit = mock(MessageEditAction.class);
+        when(message.editMessage("updated")).thenReturn(edit);
+        when(edit.complete()).thenReturn(message);
+        assertThat(messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "updated", null, null, null, null))
+                .isEqualTo("Message edited successfully. Message link: " + JUMP_URL);
+    }
+
+    @Test
+    void rejectsConflictingOrDisabledArgumentsBeforeContactingDiscord() {
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", "{}", null, null))
+                .hasMessageContaining("exactly one");
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", null, "[]", null))
+                .hasMessage("filesJson requires payloadJson");
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, "{}", null, null))
+                .hasMessageContaining("DISCORD_MCP_ENABLE_RICH_MESSAGES");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, null))
+                .hasMessageContaining("together");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "text", "{}", null, null, null))
+                .hasMessageContaining("exactly one");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, "{}"))
+                .hasMessageContaining("DISCORD_MCP_ENABLE_RICH_MESSAGES");
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void combinedSendChecksBroadcastAccessBeforeLookingUpTheChannel() {
+        McpAccessPolicy policy = mock(McpAccessPolicy.class);
+        doThrow(new SecurityException("Publication denied")).when(policy).requirePublishAccess();
+        var service = new MessageService(jda, policy);
+        assertThatThrownBy(() -> service.sendMessage(CHANNEL_ID, "text", null, null, true))
+                .isInstanceOf(SecurityException.class);
+        verifyNoInteractions(jda);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"published", "failed", "unknown"})
+    @SuppressWarnings("unchecked")
+    void combinedSendReturnsTheCreatedMessageEvenWhenCrosspostDoesNotComplete(String status) {
+        NewsChannel channel = mock(NewsChannel.class);
+        Guild guild = mock(Guild.class);
+        when(jda.getNewsChannelById(CHANNEL_ID)).thenReturn(channel);
+        when(channel.getId()).thenReturn(CHANNEL_ID);
+        when(channel.getGuild()).thenReturn(guild);
+        when(guild.getId()).thenReturn("1");
+
+        DataObject created = DataObject.empty().put("id", MESSAGE_ID).put("channel_id", CHANNEL_ID)
+                .put("content", "Discord's stored text").put("flags", 0);
+        DataObject published = DataObject.fromJson(created.toString()).put("flags", 1);
+        try (var actions = mockConstruction(RestActionImpl.class, (action, call) -> {
+            Route.CompiledRoute route = (Route.CompiledRoute) call.arguments().get(1);
+            if (call.getCount() == 1) {
+                assertThat(route.getCompiledRoute()).isEqualTo("channels/" + CHANNEL_ID + "/messages");
+                when(action.complete()).thenReturn(created);
+            } else {
+                assertThat(route.getCompiledRoute()).isEqualTo("channels/" + CHANNEL_ID + "/messages/"
+                        + MESSAGE_ID + "/crosspost");
+                switch (status) {
+                    case "failed" -> when(action.complete(false))
+                            .thenThrow(new RateLimitedException("crosspost", 2500));
+                    case "unknown" -> when(action.complete(false))
+                            .thenThrow(new IllegalStateException("Discord connection lost"));
+                    default -> when(action.complete(false)).thenReturn(published);
+                }
+            }
+        })) {
+            DataObject result = DataObject.fromJson(messageService.sendMessage(CHANNEL_ID, "text", null, null, true));
+            assertThat(result.getString("messageId")).isEqualTo(MESSAGE_ID);
+            assertThat(result.getString("channelId")).isEqualTo(CHANNEL_ID);
+            assertThat(result.getString("jumpUrl")).isEqualTo(JUMP_URL);
+            assertThat(result.getString("content")).isEqualTo("Discord's stored text");
+            assertThat(result.getInt("flags")).isEqualTo(status.equals("published") ? 1 : 0);
+            assertThat(result.getObject("publication").getString("status")).isEqualTo(status);
+            if (status.equals("failed")) {
+                assertThat(result.getObject("publication").getLong("retryAfterMillis")).isEqualTo(2500L);
+            }
+            assertThat(actions.constructed()).hasSize(2);
+            verify(channel, never()).retrieveMessageById(any(String.class));
+        }
+    }
+
+    @Test
     void publishMessageRefusesChannelsThatAreNotAnnouncementChannels() {
         // A text channel with this ID exists, but no announcement channel does.
         stubChannel();
@@ -784,6 +887,7 @@ class MessageServiceTest {
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void editsOnlyTheSelectedEmbedAndKeepsUnspecifiedProperties() {
+        messageService.richMessagesEnabled = true;
         MessageEmbed first = new EmbedBuilder().setTitle("First").build();
         MessageEmbed second = new EmbedBuilder().setTitle("Old", "https://example.com/agenda")
                 .setDescription("Old description").setFooter("Keep this").build();
@@ -798,7 +902,7 @@ class MessageServiceTest {
         when(edit.complete()).thenReturn(message);
         when(message.getJumpUrl()).thenReturn(JUMP_URL);
 
-        String result = messageService.editMessageEmbed(CHANNEL_ID, MESSAGE_ID, 1, """
+        String result = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 1, """
                 {"title":"New","description":null,"fields":[{"name":"Time","value":"Tomorrow"}]}
                 """);
 
@@ -821,6 +925,7 @@ class MessageServiceTest {
 
     @Test
     void refusesToEditAnEmbedAuthoredByAnotherUser() {
+        messageService.richMessagesEnabled = true;
         SelfUser bot = mock(SelfUser.class);
         when(bot.getIdLong()).thenReturn(123L);
         when(jda.getSelfUser()).thenReturn(bot);
@@ -829,8 +934,8 @@ class MessageServiceTest {
         when(author.getIdLong()).thenReturn(456L);
         when(message.getAuthor()).thenReturn(author);
 
-        assertThatThrownBy(() -> messageService.editMessageEmbed(
-                CHANNEL_ID, MESSAGE_ID, 0, "{\"title\":\"New\"}"))
+        assertThatThrownBy(() -> messageService.editMessage(
+                CHANNEL_ID, MESSAGE_ID, null, null, null, 0, "{\"title\":\"New\"}"))
                 .hasMessage("Only messages authored by this bot can be edited");
         verify(message, never()).editMessageEmbeds(any(List.class));
     }

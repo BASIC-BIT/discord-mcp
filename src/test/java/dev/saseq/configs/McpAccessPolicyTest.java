@@ -504,6 +504,17 @@ class McpAccessPolicyTest {
     }
 
     @Test
+    void sendWithCrosspostRequiresTheExistingBroadcastGrant() {
+        JDA jda = mock(JDA.class);
+        assertThatThrownBy(() -> policy(jda, ALLOWED_GUILD, "", "").requirePublishAccess())
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> policy(jda, "", "send_message", "").requirePublishAccess())
+                .isInstanceOf(SecurityException.class);
+        policy(jda, ALLOWED_GUILD, "send_message,publish_message", "").requirePublishAccess();
+        policy(jda, "", "", "").requirePublishAccess();
+    }
+
+    @Test
     void filesystemToolsRequireExplicitOptInWhenGuildScoped() {
         ToolCallback sendFile = callback("send_file",
                 schema("channelId", "fileData", "fileName"), new AtomicReference<>());
@@ -917,8 +928,8 @@ class McpAccessPolicyTest {
         stubChannel(jda, CHANNEL, ALLOWED_GUILD);
         stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
         AtomicReference<String> forwarded = new AtomicReference<>();
-        ToolCallback tool = policy(jda, ALLOWED_GUILD, "create_message", "")
-                .apply(ToolCallbackProvider.from(callback("create_message",
+        ToolCallback tool = policy(jda, ALLOWED_GUILD, "send_message", "")
+                .apply(ToolCallbackProvider.from(callback("send_message",
                         schema("channelId", "payloadJson", "filesJson"), forwarded))).getToolCallbacks()[0];
         ObjectMapper json = new ObjectMapper();
         String reference = """
@@ -950,14 +961,13 @@ class McpAccessPolicyTest {
                         "add_reaction", "assign_role", "ban_member",
                         "cancel_guild_scheduled_event_occurrence", "create_category",
                         "create_emoji", "create_forum_channel", "create_forum_post",
-                        "create_guild_scheduled_event", "create_message", "create_role",
+                        "create_guild_scheduled_event", "create_role",
                         "create_stage_channel", "create_text_channel", "create_voice_channel",
                         "delete_category", "delete_channel",
                         "delete_channel_permission_overwrite", "delete_emoji",
                         "delete_guild_scheduled_event", "delete_message", "delete_role",
                         "disconnect_member", "edit_category", "edit_emoji",
-                        "edit_forum_channel", "edit_guild_scheduled_event", "edit_message", "edit_message_embed",
-                        "edit_message_payload",
+                        "edit_forum_channel", "edit_guild_scheduled_event", "edit_message",
                         "edit_role", "edit_text_channel", "edit_voice_channel", "find_category",
                         "find_channel", "get_attachment", "get_bans", "get_bot_info", "get_channel_info",
                         "get_emoji_details", "get_forum_channel_info",

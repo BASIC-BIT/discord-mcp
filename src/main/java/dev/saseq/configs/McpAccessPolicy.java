@@ -69,10 +69,10 @@ public final class McpAccessPolicy {
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
-            "create_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
-            "create_message.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
-            "edit_message_payload.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
-            "edit_message_payload.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
+            "send_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
+            "send_message.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
+            "edit_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
+            "edit_message.filesJson", MAX_MESSAGE_FILES_CHARACTERS,
             "send_file.fileData", MAX_ARGUMENT_STRING_CHARACTERS);
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
             "add_reaction.channelId",
@@ -80,7 +80,6 @@ public final class McpAccessPolicy {
             "create_forum_post.channelId",
             "create_guild_scheduled_event.channelId",
             "create_invite.channelId",
-            "create_message.channelId",
             "create_stage_channel.categoryId",
             "create_text_channel.categoryId",
             "create_voice_channel.categoryId",
@@ -93,8 +92,6 @@ public final class McpAccessPolicy {
             "edit_category.categoryId",
             "edit_forum_channel.categoryId", "edit_forum_channel.channelId",
             "edit_message.channelId",
-            "edit_message_embed.channelId",
-            "edit_message_payload.channelId",
             "edit_text_channel.categoryId", "edit_text_channel.channelId",
             "edit_voice_channel.channelId",
             "get_attachment.channelId",
@@ -131,7 +128,6 @@ public final class McpAccessPolicy {
             Map.entry("cancel_guild_scheduled_event_occurrence", Set.of(
                     "guildId", "eventId", "originalScheduledStartTime")),
             Map.entry("create_category", Set.of("guildId", "name")),
-            Map.entry("create_message", Set.of("channelId", "payloadJson", "filesJson")),
             Map.entry("create_emoji", Set.of(
                     "guildId", "name", "image", "imageUrl", "roles")),
             Map.entry("create_forum_channel", Set.of(
@@ -177,9 +173,8 @@ public final class McpAccessPolicy {
             Map.entry("edit_guild_scheduled_event", Set.of(
                     "guildId", "eventId", "status", "name", "description",
                     "scheduledStartTime", "scheduledEndTime", "location", "recurrenceRule")),
-            Map.entry("edit_message", Set.of("channelId", "messageId", "newMessage")),
-            Map.entry("edit_message_embed", Set.of("channelId", "messageId", "embedIndex", "embedPatchJson")),
-            Map.entry("edit_message_payload", Set.of("channelId", "messageId", "payloadJson", "filesJson")),
+            Map.entry("edit_message", Set.of("channelId", "messageId", "newMessage", "payloadJson",
+                    "filesJson", "embedIndex", "embedPatchJson")),
             Map.entry("edit_private_message", Set.of("userId", "messageId", "newMessage")),
             Map.entry("edit_role", Set.of(
                     "guildId", "roleId", "name", "color", "hoist", "mentionable",
@@ -237,7 +232,7 @@ public final class McpAccessPolicy {
             Map.entry("search_members", Set.of("query", "count", "guildId")),
             Map.entry("send_file", Set.of(
                     "channelId", "filePath", "fileUrl", "fileData", "fileName", "message")),
-            Map.entry("send_message", Set.of("channelId", "message")),
+            Map.entry("send_message", Set.of("channelId", "message", "payloadJson", "filesJson", "crosspost")),
             Map.entry("send_private_message", Set.of("userId", "message")),
             Map.entry("send_webhook_message", Set.of("webhookUrl", "message")),
             Map.entry("set_guild_scheduled_event_image", Set.of(
@@ -324,6 +319,13 @@ public final class McpAccessPolicy {
             }
         }
         return Map.copyOf(limits);
+    }
+
+    /** A combined send and crosspost needs the same explicit broadcast grant as publish_message. */
+    public void requirePublishAccess() {
+        if ((!allowedGuilds.isEmpty() || !allowedTools.isEmpty()) && !allowedTools.contains("publish_message")) {
+            throw new SecurityException("Crossposting requires publish_message in DISCORD_MCP_ALLOWED_TOOLS");
+        }
     }
 
     ToolCallbackProvider apply(ToolCallbackProvider rawProvider) {
@@ -488,7 +490,7 @@ public final class McpAccessPolicy {
                 selected.add("maxAge");
                 selected.add("maxUses");
             }
-            if ("create_message".equals(toolName)) {
+            if ("send_message".equals(toolName) && declaredArguments.contains("payloadJson")) {
                 selected.add("payloadJson");
             }
             this.policyArguments = Set.copyOf(selected);
@@ -531,13 +533,15 @@ public final class McpAccessPolicy {
                     ordinaryArguments, largePayloadArguments);
             Map<String, TargetArgument> parsed = parsedPolicy.arguments();
             Set<String> guildIds = resolveGuildIds(parsed, declaredArguments);
-            if ("create_message".equals(delegate.getToolDefinition().name())) {
-                guildIds.addAll(referencedMessageGuilds(parsed.get("payloadJson")));
-            }
             if (guildIds.isEmpty()) {
                 throw new IllegalArgumentException("A Discord guild or channel target is required");
             }
             if (!allowedGuilds.containsAll(guildIds)) {
+                throw new SecurityException(TARGET_ACCESS_DENIED);
+            }
+            TargetArgument payload = parsed.get("payloadJson");
+            if (payload != null && payload.token() != JsonToken.VALUE_NULL
+                    && !allowedGuilds.containsAll(referencedMessageGuilds(payload))) {
                 throw new SecurityException(TARGET_ACCESS_DENIED);
             }
             if ("create_invite".equals(delegate.getToolDefinition().name())) {

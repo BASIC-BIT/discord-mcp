@@ -68,6 +68,7 @@ docker run -d -i \
   -e DISCORD_MCP_ALLOWED_TOOLS \
   -e DISCORD_EXPECTED_BOT_ID \
   -e DISCORD_MCP_ENABLE_MESSAGE_CONTENT \
+  -e DISCORD_MCP_ENABLE_RICH_MESSAGES \
   -e DISCORD_MCP_DOWNLOAD_ROOT \
   -v discord-mcp-downloads:/var/lib/discord-mcp/downloads \
   saseq/discord-mcp:latest
@@ -234,13 +235,13 @@ Important guild-scope behavior:
   their separate root settings are enabled.
 - `publish_message` is also omitted unless explicitly allowlisted, because publishing delivers
   the message to every server following the announcement channel, outside the allowed guild
-  scope, and cannot be undone.
+  scope, and cannot be undone. The same grant applies to `send_message` with `crosspost: true`.
 - Guild and channel IDs must be JSON strings. Every argument name and supported schema shape is
   pinned per tool. New, changed, or undeclared arguments fail closed instead of silently widening
   access.
 - Ordinary strings are limited to 16,384 characters. The reviewed payload fields
-  `send_file.fileData` and `create_emoji.image` retain the larger documented upload budget, while
-  every other argument on those tools keeps the ordinary limit.
+  on `send_file`, `create_emoji`, `send_message`, and `edit_message` have larger upload budgets.
+  Other arguments on those tools keep the ordinary limit.
 - The channel-target classifier is conservative. A newly introduced channel-shaped argument must
   receive an explicit review before the tool can be exported.
 
@@ -281,6 +282,16 @@ false. Other values fail startup with a named error on stderr; `yes`, `on`, and 
 Upgrade note: `DISCORD_MCP_CACHE_ALL_MEMBERS` previously accepted Spring's relaxed boolean
 values. Before upgrading, replace `1`/`yes`/`on` with `true` and `0`/`no`/`off` with `false`;
 those previously accepted values now fail startup.
+
+Set `DISCORD_MCP_ENABLE_RICH_MESSAGES=true` to allow `payloadJson` and optional `filesJson` on
+`send_message` and `edit_message`, or `embedIndex` and `embedPatchJson` on `edit_message`.
+Payload calls return Discord's message JSON. In an edit, omitted fields are kept and supplied arrays
+replace the corresponding lists. Use the embed patch to change one embed and keep its siblings.
+
+For announcement channels, `send_message` with `crosspost: true` returns the created message ID
+and a separate publication status. If publication fails or is unconfirmed, retry with
+`publish_message` using that ID. Where a tool allowlist or guild scope applies, explicitly
+allowlist `publish_message` to enable crossposting.
 
 Exact message content is opt-in for upgrade compatibility: set
 `DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true` and enable Message Content Intent in the Discord
@@ -747,14 +758,11 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`read_private_messages`](): Read private message history from a specific user (includes author IDs, reply markers, attachment metadata, supports `count` 1-100 and optional cursor: `before` or `after` or `around`)
 
 #### Message Management
-- [`send_message`](): Send a message to a specific channel
+- [`send_message`](): Send text or a Discord message payload, optionally publishing to announcement followers
 - [`send_file`](): Send a file (attachment) to a specific channel via local path, URL, or base64, with an optional message (max 50MB, Discord-boost dependent). Local `filePath` uploads require [`DISCORD_MCP_FILE_ROOT`](#-security-notes)
 - [`get_attachment`](): Get attachment metadata (filename, size, content type, URLs) from a specific message, without downloading
 - [`download_attachment`](): Download a message's attachments to disk and return the saved paths (max 50MB each, 100MB per call). Requires [`DISCORD_MCP_DOWNLOAD_ROOT`](#-security-notes)
-- [`edit_message`](): Edit a message from a specific channel
-- [`edit_message_embed`](): Edit one rich embed in a message authored by the bot
-- [`create_message`](): Create a message with Discord's JSON payload and optional file uploads
-- [`edit_message_payload`](): Edit a message with Discord's JSON payload and optional file uploads
+- [`edit_message`](): Replace message text, apply a Discord message payload, or patch one embed
 - [`publish_message`](): Publish (crosspost) a message in an announcement channel to every server that follows it. Refuses text channels and threads, reports an already-published message instead of republishing, and returns Discord's retry time on a rate limit rather than waiting
 - [`delete_message`](): Delete a message from a specific channel
 - [`read_messages`](): Read message history from a specific channel (includes author IDs, reply markers, attachment metadata, supports `count` 1-100 and optional cursor: `before` or `after` or `around`)
