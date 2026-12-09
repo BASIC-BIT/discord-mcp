@@ -290,8 +290,8 @@ deployments. Payload calls return a JSON receipt with the message ID, flags, and
 message content. Reply and forward receipts omit the source message body.
 To forward a message with `send_message`, enable `DISCORD_MCP_ENABLE_MESSAGE_CONTENT` and the
 Message Content Intent in Discord. A forward copies the original message into the destination.
-The setting enables rich arguments for every allowed message write tool, including embeds and
-link buttons. With Discord's Manage Messages permission, a payload edit can also suppress embeds
+With `DISCORD_MCP_ENABLE_RICH_MESSAGES=true`, `send_message` and `edit_message` can send and edit
+embeds and link buttons. With Discord's Manage Messages permission, a payload edit can suppress embeds
 on messages from other authors.
 
 In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use

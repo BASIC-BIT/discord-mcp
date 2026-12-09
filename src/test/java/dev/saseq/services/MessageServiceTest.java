@@ -811,6 +811,17 @@ class MessageServiceTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"2", "true", "\"01\""})
+    void rejectsUnsupportedMessageReferenceTypes(String type) {
+        stubChannel();
+        String payload = """
+                {"message_reference":{"type":%s,"message_id":"456789012345678901"}}
+                """.formatted(type);
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, payload, null, null))
+                .hasMessage("message_reference type must be 0 (reply) or 1 (forward)");
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     @SuppressWarnings("unchecked")
     void richWriteReceiptsHideReferencedMessagesAndIncludeOnlyOwnContent(boolean ownMessage) {
@@ -865,16 +876,17 @@ class MessageServiceTest {
 
     @ParameterizedTest
     @CsvSource({
-            "success, published, 1",
-            "rate limit, failed, 0",
-            "transport error, unknown, 0",
-            "already published, published, 0",
-            "permission denied, failed, 0",
-            "server error, unknown, 0"
+            "success, published, 1, false",
+            "success, published, 1, true",
+            "rate limit, failed, 0, false",
+            "transport error, unknown, 0, false",
+            "already published, published, 0, false",
+            "permission denied, failed, 0, false",
+            "server error, unknown, 0, false"
     })
     @SuppressWarnings("unchecked")
     void combinedSendReturnsTheCreatedMessageEvenWhenCrosspostDoesNotComplete(
-            String publicationOutcome, String status, int flags) {
+            String publicationOutcome, String status, int flags, boolean usePayload) {
         NewsChannel channel = mock(NewsChannel.class);
         Guild guild = mock(Guild.class);
         when(jda.getNewsChannelById(CHANNEL_ID)).thenReturn(channel);
@@ -884,6 +896,12 @@ class MessageServiceTest {
 
         DataObject created = DataObject.empty().put("id", MESSAGE_ID).put("channel_id", CHANNEL_ID)
                 .put("content", "Discord's stored text").put("flags", 0);
+        if (usePayload) {
+            SelfUser bot = mock(SelfUser.class);
+            when(jda.getSelfUser()).thenReturn(bot);
+            when(bot.getId()).thenReturn("111");
+            created.put("author", DataObject.empty().put("id", "111"));
+        }
         DataObject published = DataObject.fromJson(created.toString()).put("flags", 1);
         try (var actions = mockConstruction(RestActionImpl.class, (action, call) -> {
             Route.CompiledRoute route = (Route.CompiledRoute) call.arguments().get(1);
@@ -908,13 +926,21 @@ class MessageServiceTest {
                 }
             }
         })) {
-            DataObject result = DataObject.fromJson(messageService.sendMessage(CHANNEL_ID, "text", null, null, true));
+            String text = usePayload ? null : "text";
+            String payload = usePayload ? "{\"content\":\"text\"}" : null;
+            DataObject result = DataObject.fromJson(messageService.sendMessage(CHANNEL_ID, text, payload, null, true));
             assertThat(result.getString("messageId")).isEqualTo(MESSAGE_ID);
             assertThat(result.getString("channelId")).isEqualTo(CHANNEL_ID);
             assertThat(result.getString("jumpUrl")).isEqualTo(JUMP_URL);
             assertThat(result.getString("content")).isEqualTo("Discord's stored text");
             assertThat(result.getInt("flags")).isEqualTo(flags);
             assertThat(result.getObject("publication").getString("status")).isEqualTo(status);
+            if (usePayload) {
+                DataObject receipt = result.getObject("message");
+                assertThat(receipt.getString("id")).isEqualTo(MESSAGE_ID);
+                assertThat(receipt.getString("content")).isEqualTo("Discord's stored text");
+                assertThat(receipt.getInt("flags")).isEqualTo(flags);
+            }
             if (publicationOutcome.equals("rate limit")) {
                 assertThat(result.getObject("publication").getLong("retryAfterMillis")).isEqualTo(2500L);
             }
@@ -1124,7 +1150,7 @@ class MessageServiceTest {
     }
 
     @Test
-    void embedPatchCannotLeaveAnEmptyEmbedOrAddTooManyFields() {
+    void embedPatchRejectsEmptyEmbedsAndDiscordFieldLimits() {
         SelfUser bot = mock(SelfUser.class);
         when(jda.getSelfUser()).thenReturn(bot);
         Message message = stubAnnouncement(mock(Message.class));
@@ -1137,6 +1163,11 @@ class MessageServiceTest {
                 "{\"name\":\"Time\",\"value\":\"Now\"}"));
         assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
                 "{\"fields\":[" + fields + "]}")).hasMessage("Invalid or unsupported embed property: fields");
+        String longField = "{\"name\":\"Time\",\"value\":\"" + "a".repeat(MessageEmbed.VALUE_MAX_LENGTH) + "\"}";
+        String longFields = String.join(",", Collections.nCopies(6, longField));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"fields\":[" + longFields + "]}")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The combined embed text exceeds Discord's 6000-character limit");
         verify(message, never()).editMessageEmbeds(any(List.class));
     }
 

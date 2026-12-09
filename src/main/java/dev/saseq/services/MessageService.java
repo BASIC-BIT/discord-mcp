@@ -495,10 +495,12 @@ public class MessageService {
         if (updated.isEmpty()) {
             throw new IllegalArgumentException("embedPatchJson would leave an empty embed");
         }
-        embeds.set(embedIndex, updated.build());
-        if (embeds.stream().mapToInt(MessageEmbed::getLength).sum() > MessageEmbed.EMBED_MAX_LENGTH_BOT) {
+        int combinedLength = embeds.stream().mapToInt(MessageEmbed::getLength).sum()
+                - embeds.get(embedIndex).getLength() + updated.length();
+        if (combinedLength > MessageEmbed.EMBED_MAX_LENGTH_BOT) {
             throw new IllegalArgumentException("The combined embed text exceeds Discord's 6000-character limit");
         }
+        embeds.set(embedIndex, updated.build());
         if (embeds.stream().map(MessageEmbed::getUrl).filter(url -> url != null).distinct().count()
                 != embeds.stream().filter(embed -> embed.getUrl() != null).count()) {
             throw new IllegalArgumentException("Discord deduplicates embeds with the same URL");
