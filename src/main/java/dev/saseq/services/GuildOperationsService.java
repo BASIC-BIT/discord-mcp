@@ -3,8 +3,10 @@ package dev.saseq.services;
 import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
+import net.dv8tion.jda.api.exceptions.ParsingException;
 import net.dv8tion.jda.api.requests.Method;
 import net.dv8tion.jda.api.requests.Route;
+import net.dv8tion.jda.api.utils.data.DataArray;
 import net.dv8tion.jda.api.utils.data.DataObject;
 import net.dv8tion.jda.api.utils.data.DataType;
 import net.dv8tion.jda.api.utils.FileUpload;
@@ -26,6 +28,10 @@ public class GuildOperationsService {
     private static final Map<String, DataType> ONBOARDING_FIELDS = Map.of(
             "prompts", DataType.ARRAY, "default_channel_ids", DataType.ARRAY,
             "enabled", DataType.BOOLEAN, "mode", DataType.INT);
+    private static final Set<String> ONBOARDING_PROMPT_FIELDS = Set.of(
+            "id", "title", "single_select", "required", "in_onboarding", "type");
+    private static final Set<String> ONBOARDING_OPTION_FIELDS = Set.of(
+            "id", "title", "description", "role_ids", "channel_ids", "emoji_id", "emoji_name", "emoji_animated");
     private static final String AUTOMOD = "guilds/{guild_id}/auto-moderation/rules";
     private static final String AUTOMOD_RULE = AUTOMOD + "/{rule_id}";
     private static final String STICKERS = "guilds/{guild_id}/stickers";
@@ -71,7 +77,7 @@ public class GuildOperationsService {
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Onboarding JSON fields to change: prompts, default_channel_ids, enabled, or mode") String onboardingJson) {
         String target = getGuildId(guildId);
-        DataObject patch = fields(onboardingJson, ONBOARDING_FIELDS.keySet(), MAX_ONBOARDING_CHARACTERS);
+        DataObject patch = fields("onboardingJson", onboardingJson, ONBOARDING_FIELDS.keySet(), MAX_ONBOARDING_CHARACTERS);
         validateOnboarding(target, patch);
         DataObject current = DiscordRest.readCompleteObject(jda,
                 DiscordRest.route(Method.GET, ONBOARDING, target), MAX_ONBOARDING_CHARACTERS);
@@ -83,7 +89,7 @@ public class GuildOperationsService {
                 throw new IllegalStateException("Discord onboarding is missing " + name
                         + " or returned an invalid value; no update was sent");
             }
-            replacement.put(name, source.get(name));
+            replacement.put(name, "prompts".equals(name) ? onboardingRequestPrompts(source) : source.get(name));
         }
         if (replacement.toString().length() > MAX_ONBOARDING_CHARACTERS) {
             throw new IllegalArgumentException("The combined onboarding configuration exceeds the supported size");
@@ -102,8 +108,13 @@ public class GuildOperationsService {
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Discord welcome JSON with enabled, description, or welcome_channels") String welcomeJson) {
         String target = getGuildId(guildId);
-        DataObject body = fields(welcomeJson, Set.of("enabled", "description", "welcome_channels"));
-        forEachObject(body, "welcome_channels", entry -> requireChannel(target, entry.getString("channel_id")));
+        DataObject body = fields("welcomeJson", welcomeJson, Set.of("enabled", "description", "welcome_channels"), 16_384);
+        forEachObject(body, "welcome_channels", entry -> {
+            if (!entry.isType("channel_id", DataType.STRING)) {
+                throw new IllegalArgumentException("Each welcome_channels entry requires a channel_id string");
+            }
+            requireChannel(target, entry.getString("channel_id"));
+        });
         return request(Method.PATCH, "guilds/{guild_id}/welcome-screen", body, target);
     }
 
@@ -304,7 +315,7 @@ public class GuildOperationsService {
         Set<String> allowed = new HashSet<>(Set.of("name", "event_type", "trigger_metadata", "actions",
                 "enabled", "exempt_roles", "exempt_channels"));
         if (create) allowed.add("trigger_type");
-        DataObject body = fields(json, allowed);
+        DataObject body = fields("ruleJson", json, allowed, 16_384);
         validateChannels(guildId, body, "exempt_channels");
         validateRoles(guildId, body, "exempt_roles");
         forEachObject(body, "actions", action -> {
@@ -323,6 +334,48 @@ public class GuildOperationsService {
             validateChannels(guildId, option, "channel_ids");
             validateRoles(guildId, option, "role_ids");
         }));
+    }
+
+    private static DataArray onboardingRequestPrompts(DataObject source) {
+        DataArray prompts = DataArray.empty();
+        forEachObject(source, "prompts", prompt -> {
+            if (!prompt.isType("options", DataType.ARRAY)) {
+                throw new IllegalArgumentException("Each onboarding prompt requires an options array");
+            }
+            DataArray options = DataArray.empty();
+            forEachObject(prompt, "options", option -> {
+                DataObject request = copyFields(option, ONBOARDING_OPTION_FIELDS);
+                // Discord reads an emoji object but accepts separate emoji fields in a replacement.
+                if (option.hasKey("emoji") && !option.isNull("emoji")) {
+                    if (!option.isType("emoji", DataType.OBJECT)) {
+                        throw new IllegalArgumentException("Onboarding option emoji must be an object");
+                    }
+                    DataObject emoji = option.getObject("emoji");
+                    copyEmojiProperty(request, emoji, "id", "emoji_id");
+                    copyEmojiProperty(request, emoji, "name", "emoji_name");
+                    copyEmojiProperty(request, emoji, "animated", "emoji_animated");
+                }
+                options.add(request);
+            });
+            prompts.add(copyFields(prompt, ONBOARDING_PROMPT_FIELDS).put("options", options));
+        });
+        return prompts;
+    }
+
+    private static DataObject copyFields(DataObject source, Set<String> fields) {
+        DataObject result = DataObject.empty();
+        for (String field : fields) {
+            if (source.hasKey(field)) {
+                result.put(field, source.isNull(field) ? null : source.get(field));
+            }
+        }
+        return result;
+    }
+
+    private static void copyEmojiProperty(DataObject request, DataObject emoji, String source, String target) {
+        if (!request.hasKey(target) && emoji.hasKey(source)) {
+            request.put(target, emoji.isNull(source) ? null : emoji.get(source));
+        }
     }
 
     private static void requireOnboardingType(DataObject body, String field, DataType type) {
@@ -353,27 +406,33 @@ public class GuildOperationsService {
 
     private static void forEachObject(DataObject object, String key, Consumer<DataObject> action) {
         if (!object.hasKey(key) || object.isNull(key)) return;
+        if (!object.isType(key, DataType.ARRAY)) {
+            throw new IllegalArgumentException(key + " must be an array of objects");
+        }
         var entries = object.getArray(key);
         for (int i = 0; i < entries.length(); i++) {
+            if (!entries.isType(i, DataType.OBJECT)) {
+                throw new IllegalArgumentException(key + "[" + i + "] must be an object");
+            }
             action.accept(entries.getObject(i));
         }
     }
 
-    private static DataObject fields(String json, Set<String> allowed) {
-        return fields(json, allowed, 16_384);
-    }
-
-    private static DataObject fields(String json, Set<String> allowed, int limit) {
+    private static DataObject fields(String argument, String json, Set<String> allowed, int limit) {
         if (json == null || json.length() > limit) {
-            throw new IllegalArgumentException("Provide a JSON object of at most " + limit + " characters");
+            throw new IllegalArgumentException(argument + " must be a JSON object of at most " + limit + " characters");
         }
-        DataObject body = DataObject.fromJson(json);
+        DataObject body;
+        try {
+            body = DataObject.fromJson(json);
+        } catch (ParsingException error) {
+            throw new IllegalArgumentException(argument + " must be a valid JSON object", error);
+        }
         if (body.keys().isEmpty() || !allowed.containsAll(body.keys())) {
-            throw new IllegalArgumentException("Supply one or more supported fields: " + allowed);
+            throw new IllegalArgumentException(argument + " must contain one or more supported fields: " + allowed);
         }
         return body;
     }
-
     @Tool(name = "get_guild_soundboard_sound", description = "Get soundboard sound metadata for a server")
     public String getGuildSoundboardSound(
             @ToolParam(description = "Discord server ID", required = false) String guildId,

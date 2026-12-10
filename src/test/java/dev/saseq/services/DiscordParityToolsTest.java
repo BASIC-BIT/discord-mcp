@@ -120,7 +120,52 @@ class DiscordParityToolsTest {
             assertThat(sent.getBoolean("enabled")).isTrue();
             assertThat(sent.getInt("mode")).isZero();
             assertThat(sent.getArray("default_channel_ids").getString(0)).isEqualTo(TARGET);
-            assertThat(sent.getArray("prompts").toString()).isEqualTo(prompts.toString());
+            assertThat(sent.getArray("prompts").toList()).isEqualTo(prompts.toList());
+        }
+    }
+
+    @Test
+    void onboardingPreservesCustomAndUnicodeOptionEmojiInTheRequestShape() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            transport.replies.add("""
+                    {"enabled":false,"mode":0,"default_channel_ids":[],
+                     "prompts":[{"id":"%s","title":"Colors","response_only":"drop","options":[
+                       {"id":"%s","title":"Custom","emoji":{"id":"%s","name":"glow","animated":true},
+                        "role_ids":["%s"],"response_only":"drop"},
+                       {"id":"%s","title":"Unicode","emoji":{"id":null,"name":"\u2728"}}
+                     ]}]}
+                    """.formatted(TARGET, TARGET, APP, OTHER_GUILD, APP));
+            transport.replies.add("{}");
+            service.editGuildOnboarding(null, "{\"enabled\":true}");
+
+            var body = DataObject.fromJson(transport.bodies.get(1));
+            var prompt = body.getArray("prompts").getObject(0);
+            var custom = prompt.getArray("options").getObject(0);
+            var unicode = prompt.getArray("options").getObject(1);
+            assertThat(prompt.keys()).doesNotContain("response_only");
+            assertThat(custom.keys()).doesNotContain("emoji", "response_only");
+            assertThat(custom.getString("emoji_id")).isEqualTo(APP);
+            assertThat(custom.getString("emoji_name")).isEqualTo("glow");
+            assertThat(custom.getBoolean("emoji_animated")).isTrue();
+            assertThat(custom.getArray("role_ids").getString(0)).isEqualTo(OTHER_GUILD);
+            assertThat(unicode.getString("emoji_id", null)).isNull();
+            assertThat(unicode.getString("emoji_name")).isEqualTo("\u2728");
+            assertThat(unicode.keys()).doesNotContain("emoji");
+        }
+    }
+
+    @Test
+    void malformedGuildConfigurationArgumentsFailBeforeMakingRequests() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            assertThatThrownBy(() -> service.editGuildOnboarding(null, "{bad"))
+                    .hasMessageContaining("onboardingJson must be a valid JSON object");
+            assertThatThrownBy(() -> service.editGuildWelcomeScreen(null, "{\"welcome_channels\":[42]}"))
+                    .hasMessageContaining("welcome_channels[0] must be an object");
+            assertThatThrownBy(() -> service.editGuildWelcomeScreen(null, "{\"welcome_channels\":[{\"channelId\":\"id\"}]}"))
+                    .hasMessageContaining("channel_id string");
+            assertThat(transport.requests).isEmpty();
         }
     }
 
@@ -280,6 +325,10 @@ class DiscordParityToolsTest {
             assertThat(truncated.getBoolean("truncated")).isTrue();
             assertThat(truncated.getInt("responseCharacters")).isGreaterThan(256_000);
             assertThat(truncated.getString("jsonPrefix")).startsWith("{").hasSize(16_000);
+            transport.replies.add(large);
+            var write = DataObject.fromJson(service.editGuildWelcomeScreen(null, "{\"enabled\":true}"));
+            assertThat(write.getBoolean("writeAccepted")).isTrue();
+            assertThat(write.getBoolean("truncated")).isTrue();
         }
     }
 

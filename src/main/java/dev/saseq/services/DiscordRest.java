@@ -41,8 +41,8 @@ final class DiscordRest {
             return result;
         }
         if (route.getMethod() != Method.GET) {
-            throw new IllegalStateException("Discord response exceeded the 256,000-character limit."
-                    + " Verify the resulting state before retrying the write.");
+            return DataObject.empty().put("writeAccepted", true).put("truncated", true)
+                    .put("responseCharacters", result.length()).toString();
         }
         String path = route.getCompiledRoute();
         if (path.contains("?limit=") || path.contains("&limit=")) {
