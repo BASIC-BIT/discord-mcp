@@ -231,7 +231,8 @@ Important guild-scope behavior:
   path when enabling a create-without-revoke capability.
 - `send_file`, `download_attachment`, and `set_guild_scheduled_event_image` are also omitted
   unless explicitly allowlisted because they read from or write to the deployment host when
-  their separate root settings are enabled.
+  their separate root settings are enabled. `send_message` and `edit_message` can attach bounded
+  inline data whenever those tools are available.
 - `publish_message` is also omitted unless explicitly allowlisted, because publishing delivers
   the message to every server following the announcement channel, outside the allowed guild
   scope, and cannot be undone. The same grant applies to `send_message` with `crosspost: true`.
@@ -281,6 +282,9 @@ false. Other values fail startup with a named error on stderr; `yes`, `on`, and 
 Upgrade note: `DISCORD_MCP_CACHE_ALL_MEMBERS` previously accepted Spring's relaxed boolean
 values. Before upgrading, replace `1`/`yes`/`on` with `true` and `0`/`no`/`off` with `false`;
 those previously accepted values now fail startup.
+
+Upgrade note: Existing `send_message` and `edit_message` allowlist entries include rich arguments
+and bounded inline attachments after upgrading, even when `send_file` is absent.
 
 `send_message` and `edit_message` accept `payloadJson` and optional `filesJson` on the same guild
 message channels as text. Payload calls return a JSON receipt with the message ID, flags, and the

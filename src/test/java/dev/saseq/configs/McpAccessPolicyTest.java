@@ -23,6 +23,7 @@ import net.dv8tion.jda.api.entities.sticker.GuildSticker;
 import net.dv8tion.jda.api.entities.sticker.Sticker;
 import net.dv8tion.jda.api.entities.sticker.StickerSnowflake;
 import net.dv8tion.jda.api.entities.sticker.StickerUnion;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.requests.RestAction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -970,7 +971,7 @@ class McpAccessPolicyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {ALLOWED_GUILD, DENIED_GUILD, "standard"})
+    @ValueSource(strings = {ALLOWED_GUILD, DENIED_GUILD, "standard", "missing"})
     @SuppressWarnings("unchecked")
     void stickerReferencesRespectGuildScope(String source) {
         JDA jda = mock(JDA.class);
@@ -985,14 +986,21 @@ class McpAccessPolicyTest {
         }
         RestAction<StickerUnion> retrieve = mock(RestAction.class);
         when(jda.retrieveSticker(any(StickerSnowflake.class))).thenReturn(retrieve);
-        when(retrieve.complete()).thenReturn(sticker);
+        boolean missing = source.equals("missing");
+        if (missing) {
+            var unavailable = mock(ErrorResponseException.class);
+            when(retrieve.complete()).thenThrow(unavailable);
+        } else {
+            when(retrieve.complete()).thenReturn(sticker);
+        }
         AtomicReference<String> forwarded = new AtomicReference<>();
         ToolCallback tool = only(policy(jda, ALLOWED_GUILD, "send_message", "").apply(
                 ToolCallbackProvider.from(callback("send_message", schema("channelId", "payloadJson"), forwarded))));
         String args = new ObjectMapper().writeValueAsString(Map.of("channelId", CHANNEL,
                 "payloadJson", "{\"sticker_ids\":[\"987654321098765432\"]}"));
-        if (source.equals(DENIED_GUILD)) {
-            assertThatThrownBy(() -> tool.call(args)).isInstanceOf(SecurityException.class);
+        if (missing || source.equals(DENIED_GUILD)) {
+            assertThatThrownBy(() -> tool.call(args)).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("outside the allowed guild scope");
             assertThat(forwarded.get()).isNull();
         } else {
             tool.call(args);

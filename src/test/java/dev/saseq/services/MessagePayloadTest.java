@@ -21,16 +21,16 @@ class MessagePayloadTest {
     @Test
     void fileOnlyEditRetainsAttachmentsAndBindsNewFiles() throws IOException {
         var retained = List.of("123456789012345678");
-        assertThatThrownBy(() -> MessagePayload.edit("{}", null, retained))
+        assertThatThrownBy(() -> edit("{}", null, retained))
                 .hasMessageContaining("at least one payloadJson field");
-        assertThatThrownBy(() -> MessagePayload.edit("{}", "[]", retained))
+        assertThatThrownBy(() -> edit("{}", "[]", retained))
                 .hasMessageContaining("at least one payloadJson field");
         String files = """
                 [{"id":0,"filename":"note.txt","dataBase64":"YQ=="}]
                 """;
-        var request = (MultipartBody) MessagePayload.edit("{}", files, retained);
+        var request = (MultipartBody) edit("{}", files, retained);
         assertThat(body(request.part(0).body())).contains("\"attachments\"", "\"123456789012345678\"", "\"0\"");
-        assertThatThrownBy(() -> MessagePayload.edit("{\"attachments\":[]}", files, retained))
+        assertThatThrownBy(() -> edit("{\"attachments\":[]}", files, retained))
                 .hasMessageContaining("attachments must include an entry for each filesJson upload ID");
     }
 
@@ -70,7 +70,7 @@ class MessagePayloadTest {
 
     @Test
     void editPreservesTheDifferenceBetweenAnOmittedAndClearedField() throws IOException {
-        String json = body(MessagePayload.edit("""
+        String json = body(edit("""
                 {"content":null,"embeds":[],"components":[]}
                 """, null, List.of()));
         assertThat(json).contains("\"content\":null", "\"embeds\":[]", "\"components\":[]")
@@ -79,7 +79,7 @@ class MessagePayloadTest {
 
     @Test
     void buildsDiscordMultipartWithRetainedAndNewAttachments() throws IOException {
-        MultipartBody request = (MultipartBody) MessagePayload.edit("""
+        MultipartBody request = (MultipartBody) edit("""
                 {"attachments":[{"id":"123456789012345678"},{"id":42,"filename":"new.txt","description":"New"}]}
                 """, """
                 [{"id":42,"filename":"new.txt","contentType":"text/plain","dataBase64":"cHJvb2Y="}]
@@ -96,7 +96,7 @@ class MessagePayloadTest {
 
     @Test
     void rejectsUnsupportedFieldsAndDuplicateUploadIndexes() {
-        assertThatThrownBy(() -> MessagePayload.edit("{\"poll\":{}}", null, List.of()))
+        assertThatThrownBy(() -> edit("{\"poll\":{}}", null, List.of()))
                 .hasMessage("Unsupported Discord message field: poll");
         assertThatThrownBy(() -> create("{}", """
                 [{"id":0,"filename":"a","dataBase64":"YQ=="},{"id":0,"filename":"b","dataBase64":"Yg=="}]
@@ -152,6 +152,10 @@ class MessagePayloadTest {
         String tooLarge = " ".repeat(McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS + 1);
         assertThatThrownBy(() -> create("{}", tooLarge))
                 .hasMessage("filesJson exceeds the inline upload limit of 2800000 characters");
+    }
+
+    private static RequestBody edit(String payload, String files, List<String> retained) {
+        return MessagePayload.prepareEdit(payload, files).body(retained);
     }
 
     private static RequestBody create(String payload, String files) {

@@ -6,6 +6,7 @@ import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.entities.sticker.Sticker;
 import net.dv8tion.jda.api.entities.sticker.StickerSnowflake;
 import net.dv8tion.jda.api.entities.sticker.StickerUnion;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -739,6 +740,8 @@ public final class McpAccessPolicy {
             if (parser.currentToken() != JsonToken.END_OBJECT || parser.nextToken() != null) {
                 throw new IllegalArgumentException("payloadJson must contain one JSON object");
             }
+        } catch (IllegalArgumentException invalidReference) {
+            throw invalidReference;
         } catch (RuntimeException error) {
             throw new IllegalArgumentException("payloadJson must be a valid JSON object with valid Discord references", error);
         }
@@ -746,7 +749,12 @@ public final class McpAccessPolicy {
             throw new SecurityException(TARGET_ACCESS_DENIED);
         }
         for (String id : stickerIds) {
-            StickerUnion sticker = jda.retrieveSticker(StickerSnowflake.fromId(id)).complete();
+            StickerUnion sticker;
+            try {
+                sticker = jda.retrieveSticker(StickerSnowflake.fromId(id)).complete();
+            } catch (ErrorResponseException error) {
+                throw new SecurityException(TARGET_ACCESS_DENIED);
+            }
             if (sticker != null && sticker.getType() == Sticker.Type.STANDARD) {
                 continue;
             }

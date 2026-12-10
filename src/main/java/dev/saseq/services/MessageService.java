@@ -139,10 +139,9 @@ public class MessageService {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
         }
-        if (omitBlank(payloadJson) != null) {
+        payloadJson = omitBlank(payloadJson);
+        if (payloadJson != null) {
             message = omitBlank(message);
-        } else if (message != null) {
-            payloadJson = omitBlank(payloadJson);
         }
         filesJson = omitBlank(filesJson);
         if ((message == null) == (payloadJson == null) || (message != null && message.isEmpty())) {
@@ -425,11 +424,9 @@ public class MessageService {
         if (messageId == null || messageId.isEmpty()) {
             throw new IllegalArgumentException("messageId cannot be null");
         }
-        if (omitBlank(payloadJson) != null || embedIndex != null) {
+        payloadJson = omitBlank(payloadJson);
+        if (payloadJson != null || embedIndex != null) {
             newMessage = omitBlank(newMessage);
-        }
-        if (newMessage != null || embedIndex != null) {
-            payloadJson = omitBlank(payloadJson);
         }
         if (embedIndex == null) {
             embedPatchJson = omitBlank(embedPatchJson);
@@ -444,6 +441,7 @@ public class MessageService {
         }
         requirePayloadForFiles(payloadJson, filesJson);
         if (payloadJson != null) {
+            MessagePayload.Edit request = MessagePayload.prepareEdit(payloadJson, filesJson);
             String targetId = DiscordSnowflake.canonicalize(channelId);
             MessageChannel channel = getMessageChannelById(targetId);
             if (channel == null) {
@@ -452,8 +450,7 @@ public class MessageService {
             String targetMessageId = DiscordSnowflake.canonicalize(messageId);
             Message original = channel.retrieveMessageById(targetMessageId).complete();
             requireBotAuthor(original);
-            RequestBody body = MessagePayload.edit(payloadJson, filesJson,
-                    original.getAttachments().stream().map(Message.Attachment::getId).toList());
+            RequestBody body = request.body(original.getAttachments().stream().map(Message.Attachment::getId).toList());
             DataObject edited = messageAction(Route.Messages.EDIT_MESSAGE.compile(targetId, targetMessageId), body)
                     .complete();
             return messageReceipt(edited).toString();

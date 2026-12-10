@@ -46,24 +46,32 @@ final class MessagePayload {
     }
 
     static RequestBody create(Map<String, Object> payload, String filesJson) {
+        requireSupportedFields(payload, CREATE_FIELDS);
         List<Map<String, Object>> files = parseFiles(filesJson);
         if (!files.isEmpty() && payload.containsKey("attachments")) {
             requireListedUploads(payload.get("attachments"), uploadIds(files));
         }
-        return build(payload, files, CREATE_FIELDS);
+        return build(payload, files);
     }
 
-    static RequestBody edit(String payloadJson, String filesJson, List<String> retainedAttachmentIds) {
+    static Edit prepareEdit(String payloadJson, String filesJson) {
         Map<String, Object> payload = parseObject(payloadJson, "payloadJson",
                 McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS);
+        requireSupportedFields(payload, EDIT_FIELDS);
         List<Map<String, Object>> files = parseFiles(filesJson);
         if (payload.isEmpty() && files.isEmpty()) {
             throw new IllegalArgumentException("Provide at least one payloadJson field or file to edit");
         }
-        if (!files.isEmpty()) {
-            prepareEditAttachments(payload, files, retainedAttachmentIds);
+        return new Edit(payload, files);
+    }
+
+    record Edit(Map<String, Object> payload, List<Map<String, Object>> files) {
+        RequestBody body(List<String> retainedAttachmentIds) {
+            if (!files.isEmpty()) {
+                prepareEditAttachments(payload, files, retainedAttachmentIds);
+            }
+            return build(payload, files);
         }
-        return build(payload, files, EDIT_FIELDS);
     }
 
     private static void prepareEditAttachments(Map<String, Object> payload, List<Map<String, Object>> files,
@@ -101,12 +109,15 @@ final class MessagePayload {
         return ids;
     }
 
-    private static RequestBody build(Map<String, Object> payload, List<Map<String, Object>> files, Set<String> fields) {
+    private static void requireSupportedFields(Map<String, Object> payload, Set<String> fields) {
         for (String key : payload.keySet()) {
             if (!fields.contains(key)) {
                 throw new IllegalArgumentException("Unsupported Discord message field: " + key);
             }
         }
+    }
+
+    private static RequestBody build(Map<String, Object> payload, List<Map<String, Object>> files) {
         RequestBody json = RequestBody.create(JSON_MAPPER.writeValueAsString(payload), JSON);
         if (files.isEmpty()) {
             return withinRequestLimit(json);

@@ -761,6 +761,14 @@ class MessageServiceTest {
         verifyNoInteractions(jda);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{"})
+    void rejectsBlankOrMalformedEditPayloadBeforeContactingDiscord(String payload) {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, payload, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("payloadJson");
+        verifyNoInteractions(jda);
+    }
+
     @Test
     void combinedSendChecksBroadcastAccessBeforeLookingUpTheChannel() {
         McpAccessPolicy policy = mock(McpAccessPolicy.class);
@@ -783,7 +791,8 @@ class MessageServiceTest {
     void richMessagesRequireTheSameGuildMessageChannelAsText() {
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, "{}", null, null))
                 .hasMessage("Channel not found by channelId");
-        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{}", null, null, null))
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null,
+                "{\"content\":\"qa\"}", null, null, null))
                 .hasMessage("Channel not found by channelId");
     }
 
