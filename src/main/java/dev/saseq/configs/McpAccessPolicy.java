@@ -34,7 +34,7 @@ import java.util.stream.Stream;
  * Optional deployment guardrails for the generic Discord tool surface.
  *
  * <p>This class filters tool exports, validates configured guild targets, and enforces explicit
- * grants for rich message arguments and combined send-and-publish calls. Approval workflows and
+ * grants for combined send-and-publish calls. Approval workflows and
  * operator roles belong in the MCP client. Adding or changing a tool requires an entry in
  * {@code REVIEWED_ARGUMENTS}; see the tool-surface pinning test.</p>
  */
@@ -65,8 +65,6 @@ public final class McpAccessPolicy {
             "send_file", "download_attachment", "set_guild_scheduled_event_image");
     private static final Set<String> BROADCAST_TOOLS = Set.of("publish_message");
     private static final Set<String> MESSAGE_WRITE_TOOLS = Set.of("send_message", "edit_message");
-    private static final Set<String> RICH_MESSAGE_ARGUMENTS = Set.of(
-            "payloadJson", "filesJson", "embedIndex", "embedPatchJson");
     private static final Set<String> SCALAR_SCHEMA_TYPES = Set.of(
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
@@ -258,15 +256,13 @@ public final class McpAccessPolicy {
     private final Set<String> allowedGuilds;
     private final Set<String> allowedTools;
     private final String defaultGuildId;
-    private final boolean richMessagesEnabled;
 
     public McpAccessPolicy(
             JDA jda,
             ObjectMapper objectMapper,
             @Value("${DISCORD_MCP_ALLOWED_GUILDS:}") String allowedGuilds,
             @Value("${DISCORD_MCP_ALLOWED_TOOLS:}") String allowedTools,
-            @Value("${DISCORD_GUILD_ID:}") String defaultGuildId,
-            @Value("${DISCORD_MCP_ENABLE_RICH_MESSAGES:}") String enableRichMessages) {
+            @Value("${DISCORD_GUILD_ID:}") String defaultGuildId) {
         this.jda = jda;
         this.objectMapper = objectMapper;
         this.argumentObjectMapper = createArgumentObjectMapper(objectMapper);
@@ -276,8 +272,6 @@ public final class McpAccessPolicy {
         this.allowedGuilds = parseGuildCsv(allowedGuilds);
         this.allowedTools = parseCsv(allowedTools, "DISCORD_MCP_ALLOWED_TOOLS");
         this.defaultGuildId = validateDefaultGuild(this.allowedGuilds, defaultGuildId);
-        this.richMessagesEnabled = DiscordMcpConfig.parseBooleanOptIn(enableRichMessages,
-                "DISCORD_MCP_ENABLE_RICH_MESSAGES");
     }
 
     static void validateConfiguration(String allowedGuilds, String allowedTools,
@@ -337,12 +331,6 @@ public final class McpAccessPolicy {
         }
     }
 
-    public void requireRichMessages() {
-        if (!richMessagesEnabled) {
-            throw new IllegalArgumentException("Rich message arguments require DISCORD_MCP_ENABLE_RICH_MESSAGES=true");
-        }
-    }
-
     ToolCallbackProvider apply(ToolCallbackProvider rawProvider) {
         ToolCallback[] raw = rawProvider.getToolCallbacks();
         Set<String> available = Arrays.stream(raw)
@@ -365,7 +353,7 @@ public final class McpAccessPolicy {
                     .map(callback -> {
                         ToolDefinition definition = callback.getToolDefinition();
                         String name = definition.name();
-                        if (!hidesRichArguments(name) && !hidesCrosspost(name)) {
+                        if (!hidesCrosspost(name)) {
                             return callback;
                         }
                         ToolCallback restricted = new PolicyToolCallback(callback, Set.of());
@@ -515,12 +503,11 @@ public final class McpAccessPolicy {
                 selected.add("maxAge");
                 selected.add("maxUses");
             }
-            if (messageWrite && richMessagesEnabled && declaredArguments.contains("payloadJson")) {
+            if (messageWrite && declaredArguments.contains("payloadJson")) {
                 selected.add("payloadJson");
             }
             this.policyArguments = Set.copyOf(selected);
-            this.largePayloadArguments = messageWrite && !richMessagesEnabled
-                    ? Map.of() : largePayloadArguments(toolName, declaredArguments);
+            this.largePayloadArguments = largePayloadArguments(toolName, declaredArguments);
             this.ordinaryArguments = largePayloadArguments.isEmpty();
             this.policyArgumentObjectMapper = ordinaryArguments
                     ? ordinaryArgumentObjectMapper
@@ -603,10 +590,6 @@ public final class McpAccessPolicy {
         }
     }
 
-    private boolean hidesRichArguments(String toolName) {
-        return !richMessagesEnabled && MESSAGE_WRITE_TOOLS.contains(toolName);
-    }
-
     private boolean hidesCrosspost(String toolName) {
         return "send_message".equals(toolName) && !allowedTools.contains("publish_message");
     }
@@ -615,17 +598,15 @@ public final class McpAccessPolicy {
                                                   boolean requireGuildId) {
         String toolName = delegateDefinition.name();
         boolean scopedInvite = "create_invite".equals(toolName);
-        boolean hideRich = hidesRichArguments(toolName);
         boolean hideCrosspost = hidesCrosspost(toolName);
-        if (!scopedInvite && !requireGuildId && !hideRich && !hideCrosspost) {
+        if (!scopedInvite && !requireGuildId && !hideCrosspost) {
             return delegateDefinition;
         }
         try {
             ObjectNode schema = (ObjectNode) objectMapper.readTree(delegateDefinition.inputSchema());
             ObjectNode properties = (ObjectNode) schema.get("properties");
-            boolean removeRich = hideRich && RICH_MESSAGE_ARGUMENTS.stream().anyMatch(properties::has);
             boolean removeCrosspost = hideCrosspost && properties.has("crosspost");
-            if (!scopedInvite && !requireGuildId && !removeRich && !removeCrosspost) {
+            if (!scopedInvite && !requireGuildId && !removeCrosspost) {
                 return delegateDefinition;
             }
             Set<String> requiredNames = new LinkedHashSet<>();
@@ -639,14 +620,6 @@ public final class McpAccessPolicy {
             if (scopedInvite) {
                 requiredNames.add("maxAge");
                 requiredNames.add("maxUses");
-            }
-            if (removeRich) {
-                properties.remove(RICH_MESSAGE_ARGUMENTS);
-                requiredNames.removeAll(RICH_MESSAGE_ARGUMENTS);
-                String textArgument = "send_message".equals(toolName) ? "message" : "newMessage";
-                if (properties.has(textArgument)) {
-                    requiredNames.add(textArgument);
-                }
             }
             if (removeCrosspost) {
                 properties.remove("crosspost");

@@ -35,7 +35,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.ArgumentCaptor;
-import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -749,20 +748,15 @@ class MessageServiceTest {
     }
 
     @Test
-    void rejectsConflictingOrDisabledArgumentsBeforeContactingDiscord() {
-        messageService = new MessageService(jda, new McpAccessPolicy(jda, new ObjectMapper(), "", "", "", ""));
+    void rejectsConflictingArgumentsBeforeContactingDiscord() {
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", "{}", null, null))
                 .hasMessageContaining("exactly one");
         assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", null, "[]", null))
                 .hasMessage("filesJson requires payloadJson");
-        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, "{}", null, null))
-                .hasMessageContaining("DISCORD_MCP_ENABLE_RICH_MESSAGES");
         assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, null))
                 .hasMessageContaining("together");
         assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "text", "{}", null, null, null))
                 .hasMessageContaining("exactly one");
-        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, "{}"))
-                .hasMessageContaining("DISCORD_MCP_ENABLE_RICH_MESSAGES");
         verifyNoInteractions(jda);
     }
 

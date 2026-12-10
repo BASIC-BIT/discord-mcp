@@ -10,7 +10,6 @@ import net.dv8tion.jda.api.utils.ChunkingFilter;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.provider.CsvSource;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.RETURNS_SELF;
 import net.dv8tion.jda.api.requests.GatewayIntent;
@@ -41,7 +40,7 @@ class DiscordMcpConfigTest {
         when(jda.awaitReady()).thenReturn(jda);
         try (var factory = mockStatic(JDABuilder.class)) {
             factory.when(() -> JDABuilder.createDefault("test-token")).thenReturn(builder);
-            new DiscordMcpConfig().jda("test-token", "", "false", allowedGuilds, "", "", "true", "");
+            new DiscordMcpConfig().jda("test-token", "", "false", allowedGuilds, "", "", "true");
         }
         ArgumentCaptor<MemberCachePolicy> cache = ArgumentCaptor.forClass(MemberCachePolicy.class);
         ArgumentCaptor<ChunkingFilter> chunking = ArgumentCaptor.forClass(ChunkingFilter.class);
@@ -69,29 +68,27 @@ class DiscordMcpConfigTest {
         when(jda.awaitReady()).thenReturn(jda);
         try (var factory = mockStatic(JDABuilder.class)) {
             factory.when(() -> JDABuilder.createDefault("test-token")).thenReturn(builder);
-            new DiscordMcpConfig().jda("test-token", "", "false", "", "", "", "false", "");
+            new DiscordMcpConfig().jda("test-token", "", "false", "", "", "", "false");
         }
         verify(builder).setMemberCachePolicy(MemberCachePolicy.DEFAULT);
         verify(builder).setChunkingFilter(ChunkingFilter.NONE);
     }
 
     @ParameterizedTest
-    @CsvSource({"yes, false, DISCORD_MCP_CACHE_ALL_MEMBERS", "on, false, DISCORD_MCP_CACHE_ALL_MEMBERS",
-            "1, false, DISCORD_MCP_CACHE_ALL_MEMBERS", "ture, false, DISCORD_MCP_CACHE_ALL_MEMBERS",
-            "false, 1, DISCORD_MCP_ENABLE_RICH_MESSAGES"})
-    void invalidOptInReportsTheNamedErrorOnStderrBeforeConnecting(String cache, String rich, String setting) {
+    @ValueSource(strings = {"yes", "on", "1", "ture"})
+    void invalidCacheOptInReportsTheNamedErrorOnStderrBeforeConnecting(String value) {
         PrintStream original = System.err;
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try {
             System.setErr(new PrintStream(output, true, StandardCharsets.UTF_8));
-            assertThatThrownBy(() -> new DiscordMcpConfig().jda("", "", "false", "", "", "", cache, rich))
+            assertThatThrownBy(() -> new DiscordMcpConfig().jda("", "", "false", "", "", "", value))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(setting + " must be true, false, or empty");
+                    .hasMessage("DISCORD_MCP_CACHE_ALL_MEMBERS must be true, false, or empty");
         } finally {
             System.setErr(original);
         }
         assertThat(output.toString(StandardCharsets.UTF_8))
-                .contains("ERROR: " + setting + " must be true, false, or empty");
+                .contains("ERROR: DISCORD_MCP_CACHE_ALL_MEMBERS must be true, false, or empty");
     }
 
     @Test
@@ -131,7 +128,7 @@ class DiscordMcpConfigTest {
         ToolCallbackProvider rawProvider = mock(ToolCallbackProvider.class);
         when(rawProvider.getToolCallbacks()).thenReturn(new org.springframework.ai.tool.ToolCallback[0]);
         McpAccessPolicy policy = new McpAccessPolicy(mock(JDA.class), new ObjectMapper(),
-                "12345678901234567", "missing_tool", "", "");
+                "12345678901234567", "missing_tool", "");
         assertThatThrownBy(() -> DiscordMcpConfig.applyAccessPolicy(policy, rawProvider))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("unknown tools");
@@ -142,7 +139,7 @@ class DiscordMcpConfigTest {
         ToolCallbackProvider rawProvider = mock(ToolCallbackProvider.class);
         when(rawProvider.getToolCallbacks()).thenThrow(new IllegalArgumentException("broken surface"));
         McpAccessPolicy policy = new McpAccessPolicy(mock(JDA.class), new ObjectMapper(),
-                "12345678901234567", "", "", "");
+                "12345678901234567", "", "");
         PrintStream original = System.err;
         ByteArrayOutputStream output = new ByteArrayOutputStream();
 

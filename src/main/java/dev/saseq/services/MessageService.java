@@ -128,7 +128,7 @@ public class MessageService {
                               @ToolParam(description = "Message content for a text-only send",
                                       required = false) String message,
                               @ToolParam(description = "Discord Create Message JSON body, including embeds or "
-                                      + "components. Requires rich messages to be enabled. Omit message.",
+                                      + "components. Omit message.",
                                       required = false) String payloadJson,
                               @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
                                       + "and optional contentType. Requires payloadJson.",
@@ -143,9 +143,6 @@ public class MessageService {
             throw new IllegalArgumentException("Provide exactly one of nonempty message or payloadJson");
         }
         requirePayloadForFiles(payloadJson, filesJson);
-        if (payloadJson != null) {
-            accessPolicy.requireRichMessages();
-        }
         if (Boolean.TRUE.equals(crosspost)) {
             if (message != null && message.length() > Message.MAX_CONTENT_LENGTH) {
                 throw new IllegalArgumentException("message must be at most " + Message.MAX_CONTENT_LENGTH + " characters");
@@ -405,7 +402,7 @@ public class MessageService {
                               @ToolParam(description = "Discord Edit Message JSON body. Omit fields to keep them. "
                                       + "Supplied arrays replace existing arrays. When supplying attachments, "
                                       + "include retained and new IDs. With Manage Messages, Discord also permits "
-                                      + "flag edits that suppress embeds on other authors' messages. Requires rich messages.",
+                                      + "flag edits that suppress embeds on other authors' messages.",
                                       required = false) String payloadJson,
                               @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
                                       + "and optional contentType. Requires payloadJson.",
@@ -414,7 +411,7 @@ public class MessageService {
                                       required = false) Integer embedIndex,
                               @ToolParam(description = "JSON object of embed properties to replace. Omit properties "
                                       + "to keep them. Null removes a property. Provide complete objects or arrays "
-                                      + "for replaced properties. Requires rich messages to be enabled.",
+                                      + "for replaced properties.",
                                       required = false) String embedPatchJson) {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
@@ -430,9 +427,6 @@ public class MessageService {
             throw new IllegalArgumentException("Provide exactly one of nonempty newMessage, payloadJson, or an embed patch");
         }
         requirePayloadForFiles(payloadJson, filesJson);
-        if (payloadJson != null || embedIndex != null) {
-            accessPolicy.requireRichMessages();
-        }
         if (payloadJson != null) {
             String targetId = DiscordSnowflake.canonicalize(channelId);
             if (getMessageChannelById(targetId) == null) {

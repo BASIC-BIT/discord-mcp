@@ -932,7 +932,7 @@ class McpAccessPolicyTest {
         stubChannel(jda, CHANNEL, ALLOWED_GUILD);
         stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
         AtomicReference<String> forwarded = new AtomicReference<>();
-        ToolCallback tool = new McpAccessPolicy(jda, new ObjectMapper(), ALLOWED_GUILD, toolName, "", "true")
+        ToolCallback tool = policy(jda, ALLOWED_GUILD, toolName, "")
                 .apply(ToolCallbackProvider.from(callback(toolName,
                         schema("channelId", "payloadJson", "filesJson"), forwarded))).getToolCallbacks()[0];
         ObjectMapper json = new ObjectMapper();
@@ -956,23 +956,23 @@ class McpAccessPolicyTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"send_message", "edit_message"})
-    void messagePayloadBudgetIsGrantedOnlyWhenRichMessagesAreEnabled(String toolName) {
+    void messagePayloadBudgetAppliesOnlyToPayloadFields(String toolName) {
         JDA jda = mock(JDA.class);
         stubChannel(jda, CHANNEL, ALLOWED_GUILD);
         AtomicReference<String> received = new AtomicReference<>();
         var provider = ToolCallbackProvider.from(callback(toolName,
-                schema("channelId", "payloadJson", "filesJson"), received));
+                schema("channelId", "payloadJson", "filesJson",
+                        "send_message".equals(toolName) ? "message" : "newMessage"), received));
         var arguments = new ObjectMapper();
         String payload = "{\"content\":\"" + "a".repeat(20_000) + "\"}";
         String call = arguments.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", payload));
-        ToolCallback disabled = only(policy(jda, ALLOWED_GUILD, toolName, "").apply(provider));
-        assertThatThrownBy(() -> disabled.call(call)).hasMessageContaining("maximum supported size");
-        assertThat(received.get()).isNull();
-
-        ToolCallback enabled = only(new McpAccessPolicy(jda, arguments, ALLOWED_GUILD, toolName, "", "true").apply(provider));
-        enabled.call(call);
+        ToolCallback tool = only(policy(jda, ALLOWED_GUILD, toolName, "").apply(provider));
+        tool.call(call);
         assertThat(received.get()).isEqualTo(call);
-        assertThatThrownBy(() -> enabled.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
+        String textArgument = "send_message".equals(toolName) ? "message" : "newMessage";
+        assertThatThrownBy(() -> tool.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
+                textArgument, "a".repeat(20_000))))).hasMessageContaining("maximum supported size");
+        assertThatThrownBy(() -> tool.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
                 "payloadJson", " ".repeat(McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS + 1)))))
                 .hasMessageContaining("payloadJson exceeds the maximum supported size");
     }
@@ -983,7 +983,7 @@ class McpAccessPolicyTest {
         stubChannel(jda, CHANNEL, ALLOWED_GUILD);
         AtomicReference<String> received = new AtomicReference<>();
         ObjectMapper json = new ObjectMapper();
-        ToolCallback tool = only(new McpAccessPolicy(jda, json, ALLOWED_GUILD, "send_message", "", "true")
+        ToolCallback tool = only(policy(jda, ALLOWED_GUILD, "send_message", "")
                 .apply(ToolCallbackProvider.from(callback("send_message",
                         schema("channelId", "payloadJson", "filesJson"), received))));
         // Together these cross the file argument cap plus the ordinary document overhead.
@@ -996,19 +996,24 @@ class McpAccessPolicyTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", ALLOWED_GUILD})
-    void messageSchemasAdvertiseOnlyEnabledArguments(String guilds) {
+    void messageSchemasAdvertiseRichArgumentsAndOnlyOfferGrantedCrosspost(String guilds) {
         JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
         ObjectMapper json = new ObjectMapper();
+        AtomicReference<String> forwarded = new AtomicReference<>();
         var provider = ToolCallbackProvider.from(
                 callback("send_message", schema("channelId", "message", "payloadJson", "filesJson", "crosspost"),
-                        new AtomicReference<>()),
+                        forwarded),
                 callback("publish_message", schema("channelId", "messageId"), new AtomicReference<>()));
-        var disabled = policy(jda, guilds, "send_message", "").apply(provider);
-        var textSchema = json.readTree(only(disabled).getToolDefinition().inputSchema());
-        assertThat(textSchema.get("properties").propertyNames()).containsExactlyInAnyOrder("channelId", "message");
-        assertThat(textSchema.get("required").toString()).contains("\"message\"");
+        ToolCallback send = only(policy(jda, guilds, "send_message", "").apply(provider));
+        var schemaWithoutCrosspost = json.readTree(send.getToolDefinition().inputSchema());
+        assertThat(schemaWithoutCrosspost.get("properties").propertyNames())
+                .containsExactlyInAnyOrder("channelId", "message", "payloadJson", "filesJson");
+        String payloadCall = json.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", "{}"));
+        send.call(payloadCall);
+        assertThat(forwarded.get()).isSameAs(payloadCall);
 
-        var enabled = new McpAccessPolicy(jda, json, guilds, "send_message,publish_message", "", "true").apply(provider);
+        var enabled = policy(jda, guilds, "send_message,publish_message", "").apply(provider);
         var richSchema = json.readTree(enabled.getToolCallbacks()[0].getToolDefinition().inputSchema());
         assertThat(richSchema.get("properties").propertyNames())
                 .containsExactlyInAnyOrder("channelId", "message", "payloadJson", "filesJson", "crosspost");
@@ -1065,7 +1070,7 @@ class McpAccessPolicyTest {
 
     private static McpAccessPolicy policy(JDA jda, String guilds, String tools,
                                           String defaultGuild) {
-        return new McpAccessPolicy(jda, new ObjectMapper(), guilds, tools, defaultGuild, "");
+        return new McpAccessPolicy(jda, new ObjectMapper(), guilds, tools, defaultGuild);
     }
 
     private static void stubChannel(JDA jda, String channelId, String guildId) {

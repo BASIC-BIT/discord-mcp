@@ -68,7 +68,6 @@ docker run -d -i \
   -e DISCORD_MCP_ALLOWED_TOOLS \
   -e DISCORD_EXPECTED_BOT_ID \
   -e DISCORD_MCP_ENABLE_MESSAGE_CONTENT \
-  -e DISCORD_MCP_ENABLE_RICH_MESSAGES \
   -e DISCORD_MCP_DOWNLOAD_ROOT \
   -v discord-mcp-downloads:/var/lib/discord-mcp/downloads \
   saseq/discord-mcp:latest
@@ -241,7 +240,7 @@ Important guild-scope behavior:
   access.
 - Ordinary strings are limited to 16,384 characters. The reviewed upload fields on `send_file`
   and `create_emoji` have larger budgets. `send_message` and `edit_message` receive the larger
-  payload budget when rich messages are enabled.
+  payload budget for `payloadJson` and `filesJson`.
 - The channel-target classifier is conservative. A newly introduced channel-shaped argument must
   receive an explicit review before the tool can be exported.
 
@@ -283,23 +282,21 @@ Upgrade note: `DISCORD_MCP_CACHE_ALL_MEMBERS` previously accepted Spring's relax
 values. Before upgrading, replace `1`/`yes`/`on` with `true` and `0`/`no`/`off` with `false`;
 those previously accepted values now fail startup.
 
-Rich messages are off by default. Set `DISCORD_MCP_ENABLE_RICH_MESSAGES=true` to allow
-`payloadJson` and optional `filesJson` on the permitted `send_message` and `edit_message` tools.
-These arguments use the same guild message channels as text. Leave the setting off for text-only
-deployments. Payload calls return a JSON receipt with the message ID, flags, and the bot's own
-message content. Reply and forward receipts omit the source message body.
+`send_message` and `edit_message` accept `payloadJson` and optional `filesJson` on the same guild
+message channels as text. Payload calls return a JSON receipt with the message ID, flags, and the
+bot's own message content. Reply and forward receipts omit the source message body.
 To forward a message with `send_message`, enable `DISCORD_MCP_ENABLE_MESSAGE_CONTENT` and the
 Message Content Intent in Discord. A forward copies the original message into the destination.
-With `DISCORD_MCP_ENABLE_RICH_MESSAGES=true`, `send_message` and `edit_message` can send and edit
-embeds and link buttons. With Discord's Manage Messages permission, a payload edit can suppress embeds
-on messages from other authors.
+Payloads support embeds and link buttons. With Discord's Manage Messages permission, a payload
+edit can suppress embeds on messages from other authors.
 
 In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use
 `embedIndex` and `embedPatchJson` to change one embed and keep its siblings. The connector caps
 `payloadJson` at 1,048,576 characters and `filesJson` at 19,000,000 characters, which allows
 about 13.5 MiB of inline file data after base64 encoding. This fits below the default stdio
 decoder limit and Discord's [25 MiB request limit](https://docs.discord.com/developers/resources/message#create-message).
-For larger attachments, `send_file` can use an approved local path or URL where configured.
+Inline uploads are buffered in memory. For larger attachments, `send_file` can use an approved
+local path or URL where configured.
 
 For announcement channels, `send_message` with `crosspost: true` returns the created message ID
 and a separate publication status. If publication fails or is unconfirmed, retry with
