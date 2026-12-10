@@ -130,7 +130,10 @@ final class MessagePayload {
             if (contentType != null && !(contentType instanceof String)) {
                 throw new IllegalArgumentException("Upload contentType must be a string");
             }
-            MediaType type = contentType == null ? OCTET_STREAM : MediaType.get((String) contentType);
+            MediaType type = contentType == null ? OCTET_STREAM : MediaType.parse((String) contentType);
+            if (type == null) {
+                throw new IllegalArgumentException("Upload contentType must be a valid media type, such as text/plain");
+            }
             body.addFormDataPart("files[" + index + "]", name, RequestBody.create(bytes, type));
         }
         return body.build();

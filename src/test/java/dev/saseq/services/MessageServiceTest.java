@@ -816,13 +816,21 @@ class MessageServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
+    @CsvSource({"true, false", "false, false", "false, true"})
     @SuppressWarnings("unchecked")
-    void richWriteReceiptsHideReferencedMessagesAndIncludeOnlyOwnContent(boolean ownMessage) {
-        stubChannel();
+    void richEditsRequireBotAuthorshipAndOmitReferencedMessageBodies(boolean ownMessage, boolean emptyPatch) {
+        TextChannel channel = stubChannel();
         SelfUser bot = mock(SelfUser.class);
         when(jda.getSelfUser()).thenReturn(bot);
         when(bot.getId()).thenReturn("111");
+        when(bot.getIdLong()).thenReturn(111L);
+        User author = mock(User.class);
+        when(author.getIdLong()).thenReturn(ownMessage ? 111L : 222L);
+        Message original = mock(Message.class);
+        when(original.getAuthor()).thenReturn(author);
+        RestAction<Message> retrieve = mock(RestAction.class);
+        when(channel.retrieveMessageById(MESSAGE_ID)).thenReturn(retrieve);
+        when(retrieve.complete()).thenReturn(original);
         DataObject discordMessage = DataObject.fromJson("""
                 {"id":"456789012345678901","channel_id":"345678901234567890","flags":4,
                  "author":{"id":"%s"},"content":"top-level text","embeds":[{"title":"Agenda"}],
@@ -831,14 +839,21 @@ class MessageServiceTest {
                 """.formatted(ownMessage ? "111" : "222"));
         try (var actions = mockConstruction(RestActionImpl.class,
                 (action, call) -> when(action.complete()).thenReturn(discordMessage))) {
+            if (!ownMessage) {
+                String patch = emptyPatch ? "{}" : "{\"flags\":4}";
+                assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, patch,
+                        null, null, null)).hasMessage("Only messages authored by this bot can be edited");
+                assertThat(actions.constructed()).isEmpty();
+                return;
+            }
             String receipt = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{\"flags\":4}",
                     null, null, null);
             assertThat(receipt).doesNotContain("referenced_message", "message_snapshots", "unrelated");
             DataObject result = DataObject.fromJson(receipt);
             assertThat(result.getString("id")).isEqualTo(MESSAGE_ID);
             assertThat(result.getInt("flags")).isEqualTo(4);
-            assertThat(result.isNull("content")).isEqualTo(!ownMessage);
-            assertThat(result.isNull("embeds")).isEqualTo(!ownMessage);
+            assertThat(result.getString("content")).isEqualTo("top-level text");
+            assertThat(result.getArray("embeds").length()).isEqualTo(1);
             assertThat(actions.constructed()).hasSize(1);
         }
     }

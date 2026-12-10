@@ -287,16 +287,17 @@ message channels as text. Payload calls return a JSON receipt with the message I
 bot's own message content. Reply and forward receipts omit the source message body.
 To forward a message with `send_message`, enable `DISCORD_MCP_ENABLE_MESSAGE_CONTENT` and the
 Message Content Intent in Discord. A forward copies the original message into the destination.
-Payloads support embeds and link buttons. With Discord's Manage Messages permission, a payload
-edit can suppress embeds on messages from other authors.
+Payloads support Discord components and creation fields such as `tts`. Interactive buttons with
+a `custom_id` require a bot interaction handler. Payload edits and embed patches require a
+message authored by this bot.
 
 In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use
 `embedIndex` and `embedPatchJson` to change one embed and keep its siblings. The connector caps
 `payloadJson` at 1,048,576 characters and `filesJson` at 19,000,000 characters, which allows
 about 13.5 MiB of inline file data after base64 encoding. This fits below the default stdio
 decoder limit and Discord's [25 MiB request limit](https://docs.discord.com/developers/resources/message#create-message).
-Inline uploads are buffered in memory. For larger attachments, `send_file` can use an approved
-local path or URL where configured.
+Inline uploads are buffered in memory and included with access to the message tools. The standalone
+`send_file` tool can also upload from an approved local path or URL where configured.
 
 For announcement channels, `send_message` with `crosspost: true` returns the created message ID
 and a separate publication status. If publication fails or is unconfirmed, retry with

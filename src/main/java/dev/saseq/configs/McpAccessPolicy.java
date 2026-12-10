@@ -64,7 +64,6 @@ public final class McpAccessPolicy {
     private static final Set<String> FILESYSTEM_TOOLS = Set.of(
             "send_file", "download_attachment", "set_guild_scheduled_event_image");
     private static final Set<String> BROADCAST_TOOLS = Set.of("publish_message");
-    private static final Set<String> MESSAGE_WRITE_TOOLS = Set.of("send_message", "edit_message");
     private static final Set<String> SCALAR_SCHEMA_TYPES = Set.of(
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
@@ -495,7 +494,6 @@ public final class McpAccessPolicy {
             ToolDefinition delegateDefinition = delegate.getToolDefinition();
             String toolName = delegateDefinition.name();
             this.declaredArguments = declaredArguments;
-            boolean messageWrite = MESSAGE_WRITE_TOOLS.contains(toolName);
             Set<String> selected = declaredArguments.stream()
                     .filter(field -> "guildId".equals(field) || isGuildChannelArgument(field))
                     .collect(Collectors.toCollection(LinkedHashSet::new));
@@ -503,7 +501,7 @@ public final class McpAccessPolicy {
                 selected.add("maxAge");
                 selected.add("maxUses");
             }
-            if (messageWrite && declaredArguments.contains("payloadJson")) {
+            if (declaredArguments.contains("payloadJson")) {
                 selected.add("payloadJson");
             }
             this.policyArguments = Set.copyOf(selected);

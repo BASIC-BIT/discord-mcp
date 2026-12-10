@@ -399,10 +399,10 @@ public class MessageService {
     public String editMessage(@ToolParam(description = "Discord channel ID") String channelId,
                               @ToolParam(description = "Specific message ID") String messageId,
                               @ToolParam(description = "Replacement text", required = false) String newMessage,
-                              @ToolParam(description = "Discord Edit Message JSON body. Omit fields to keep them. "
+                              @ToolParam(description = "Discord Edit Message JSON body for a bot-authored message. "
+                                      + "Omit fields to keep them. "
                                       + "Supplied arrays replace existing arrays. When supplying attachments, "
-                                      + "include retained and new IDs. With Manage Messages, Discord also permits "
-                                      + "flag edits that suppress embeds on other authors' messages.",
+                                      + "include retained and new IDs.",
                                       required = false) String payloadJson,
                               @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
                                       + "and optional contentType. Requires payloadJson.",
@@ -429,11 +429,14 @@ public class MessageService {
         requirePayloadForFiles(payloadJson, filesJson);
         if (payloadJson != null) {
             String targetId = DiscordSnowflake.canonicalize(channelId);
-            if (getMessageChannelById(targetId) == null) {
+            MessageChannel channel = getMessageChannelById(targetId);
+            if (channel == null) {
                 throw new IllegalArgumentException("Channel not found by channelId");
             }
-            DataObject edited = messageAction(Route.Messages.EDIT_MESSAGE.compile(targetId,
-                    DiscordSnowflake.canonicalize(messageId)), MessagePayload.edit(payloadJson, filesJson))
+            String targetMessageId = DiscordSnowflake.canonicalize(messageId);
+            RequestBody body = MessagePayload.edit(payloadJson, filesJson);
+            requireBotAuthor(channel.retrieveMessageById(targetMessageId).complete());
+            DataObject edited = messageAction(Route.Messages.EDIT_MESSAGE.compile(targetId, targetMessageId), body)
                     .complete();
             return messageReceipt(edited).toString();
         }
@@ -465,9 +468,7 @@ public class MessageService {
             throw new IllegalArgumentException("Channel not found by channelId");
         }
         Message message = channel.retrieveMessageById(messageId).complete();
-        if (message.isWebhookMessage() || message.getAuthor().getIdLong() != jda.getSelfUser().getIdLong()) {
-            throw new IllegalArgumentException("Only messages authored by this bot can be edited");
-        }
+        requireBotAuthor(message);
         List<MessageEmbed> embeds = new ArrayList<>(message.getEmbeds());
         if (embedIndex < 0 || embedIndex >= embeds.size()) {
             throw new IllegalArgumentException("Embed index is outside the message's embed list");
@@ -501,6 +502,15 @@ public class MessageService {
         }
         Message edited = message.editMessageEmbeds(embeds).complete();
         return "Embed " + embedIndex + " edited. Message link: " + edited.getJumpUrl();
+    }
+
+    private void requireBotAuthor(Message message) {
+        if (message == null) {
+            throw new IllegalArgumentException("Message not found by messageId");
+        }
+        if (message.isWebhookMessage() || message.getAuthor().getIdLong() != jda.getSelfUser().getIdLong()) {
+            throw new IllegalArgumentException("Only messages authored by this bot can be edited");
+        }
     }
 
     private static void validateEmbedProperty(String key, Object value) {

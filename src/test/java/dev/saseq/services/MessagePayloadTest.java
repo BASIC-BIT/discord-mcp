@@ -94,6 +94,16 @@ class MessagePayloadTest {
     }
 
     @Test
+    void invalidMultipartFilenamesAndContentTypesAreRejected() {
+        assertThatThrownBy(() -> create("{}", """
+                [{"id":0,"filename":"folder/note.txt","dataBase64":"YQ=="}]
+                """)).hasMessage("Each upload needs a plain filename");
+        assertThatThrownBy(() -> create("{}", """
+                [{"id":0,"filename":"note.txt","contentType":"text","dataBase64":"YQ=="}]
+                """)).hasMessage("Upload contentType must be a valid media type, such as text/plain");
+    }
+
+    @Test
     void multipartIndicesMustMatchDiscordCanonicalIds() {
         String files = """
                 [{"id":%s,"filename":"note.txt","dataBase64":"YQ=="}]
