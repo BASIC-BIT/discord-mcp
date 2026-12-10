@@ -282,7 +282,11 @@ public class VoiceChannelService {
     }
 
     @Tool(name = "list_default_soundboard_sounds", description = "List Discord's built-in soundboard sounds")
-    public String listDefaultSoundboardSounds() {
+    public String listDefaultSoundboardSounds(
+            @ToolParam(description = "Guild authorization target in a guild-scoped deployment", required = false) String guildId) {
+        if (guildId != null && !guildId.isBlank()) {
+            getGuild(guildId);
+        }
         return DiscordRest.request(jda, Route.custom(Method.GET, "soundboard-default-sounds").compile(), null);
     }
 }

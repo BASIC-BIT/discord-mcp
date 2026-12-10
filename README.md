@@ -222,9 +222,9 @@ Important guild-scope behavior:
   be absent from JDA's cache. Call `list_threads` on an allowed parent to discover recent archived
   public threads; discovery also makes them available to already-granted write tools in that guild.
 - Tools without a guild-resolvable target are omitted. This includes direct-message tools,
-  invite-by-ID tools, `delete_webhook`, and `send_webhook_message`. Explicitly naming one of these
-  tools in `DISCORD_MCP_ALLOWED_TOOLS` while guild scoping is enabled hard-fails startup instead of
-  silently ignoring the operator's request.
+  invite-by-ID tools, global application command tools, `delete_webhook`, and `send_webhook_message`.
+  Explicitly naming one of these tools in `DISCORD_MCP_ALLOWED_TOOLS` while guild scoping is enabled
+  hard-fails startup.
 - `create_invite`, `list_invites`, `get_guild_vanity_invite`, `create_webhook`, and `list_webhooks`
   require an explicit grant because they can return durable access credentials. `list_guild_audit_log`
   also requires a grant because it returns moderation history. Scoped
@@ -242,7 +242,9 @@ Important guild-scope behavior:
   access.
 - Ordinary strings are limited to 16,384 characters. The reviewed upload fields on `send_file`
   and `create_emoji` have larger budgets. `send_message` and `edit_message` receive the larger
-  payload budget for `payloadJson` and `filesJson`.
+  payload budget for `payloadJson` and `filesJson`. Larger limits also apply to
+  `edit_guild_onboarding.onboardingJson`, `create_guild_sticker.fileData`, and
+  `create_guild_soundboard_sound.audioData`.
 - The channel-target classifier is conservative. A newly introduced channel-shaped argument must
   receive an explicit review before the tool can be exported.
 
@@ -921,7 +923,7 @@ A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/dis
 - [`edit_automod_rule`](): Edit a server AutoMod rule
 - [`edit_global_application_command`](): Edit one of this bot application's global commands
 - [`edit_guild_application_command`](): Edit one server command registered by this bot's application
-- [`edit_guild_onboarding`](): Replace the server onboarding configuration with a complete configuration
+- [`edit_guild_onboarding`](): Update selected server onboarding fields. Supplied prompts or default channels replace that list
 - [`edit_guild_soundboard_sound`](): Edit a server soundboard sound's name or volume
 - [`edit_guild_sticker`](): Edit a server sticker's name, description, or tags
 - [`edit_guild_welcome_screen`](): Update the welcome description, welcome channels, or enabled state

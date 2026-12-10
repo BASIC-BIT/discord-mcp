@@ -92,25 +92,76 @@ class DiscordParityToolsTest {
     }
 
     @Test
-    void onboardingRefusesPartialReplacementsAndSendsAllFourFields() {
+    void onboardingTogglePreservesAConfigurationLargerThanTheOrdinaryArgumentLimit() {
         try (var transport = new OccurrenceTransport()) {
             var service = new GuildOperationsService(transport.jda, GUILD);
-            assertThatThrownBy(() -> service.editGuildOnboarding(null, "{\"enabled\":true}"))
-                    .hasMessageContaining("replacement requires");
-            assertThatThrownBy(() -> service.editGuildOnboarding(null,
-                    "{\"enabled\":true,\"mode\":0,\"prompts\":null,\"default_channel_ids\":[]}"))
-                    .hasMessageContaining("replacement requires");
+            assertThatThrownBy(() -> service.editGuildOnboarding(null, "{\"mode\":null}"))
+                    .hasMessageContaining("Invalid onboarding mode");
             assertThat(transport.requests).isEmpty();
 
-            String complete = "{\"enabled\":true,\"mode\":0,\"prompts\":[],\"default_channel_ids\":[]}";
-            transport.replies.add(complete);
-            assertThat(DataObject.fromJson(service.editGuildOnboarding(null, complete)).getBoolean("enabled")).isTrue();
-            Request request = transport.requests.get(0);
-            assertThat(request.method()).isEqualTo("PUT");
-            assertThat(request.url().encodedPath()).endsWith("/guilds/" + GUILD + "/onboarding");
-            assertThat(DataObject.fromJson(transport.bodies.get(0)).keys())
-                    .containsExactlyInAnyOrder("enabled", "mode", "prompts", "default_channel_ids");
+            var options = net.dv8tion.jda.api.utils.data.DataArray.empty();
+            for (int i = 0; i < 50; i++) {
+                options.add(DataObject.empty().put("id", TARGET).put("title", "Option " + i)
+                        .put("description", "a".repeat(350)));
+            }
+            var prompts = net.dv8tion.jda.api.utils.data.DataArray.empty()
+                    .add(DataObject.empty().put("id", TARGET).put("title", "Test").put("options", options));
+            var current = DataObject.empty().put("guild_id", GUILD).put("enabled", false).put("mode", 0)
+                    .put("prompts", prompts).put("default_channel_ids", java.util.List.of(TARGET));
+            assertThat(current.toString().length()).isGreaterThan(16_384);
+            transport.replies.add(current.toString());
+            transport.replies.add("{}");
+            service.editGuildOnboarding(null, "{\"enabled\":true}");
+
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "PUT");
+            assertThat(transport.requests.get(1).url().encodedPath()).endsWith("/guilds/" + GUILD + "/onboarding");
+            var sent = DataObject.fromJson(transport.bodies.get(1));
+            assertThat(sent.keys()).containsExactlyInAnyOrder("enabled", "mode", "prompts", "default_channel_ids");
+            assertThat(sent.getBoolean("enabled")).isTrue();
+            assertThat(sent.getInt("mode")).isZero();
+            assertThat(sent.getArray("default_channel_ids").getString(0)).isEqualTo(TARGET);
+            assertThat(sent.getArray("prompts").toString()).isEqualTo(prompts.toString());
         }
+    }
+
+    @Test
+    void onboardingRefusesToWriteWhenCurrentConfigurationIsIncomplete() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            transport.replies.add("{\"enabled\":false,\"mode\":0,\"default_channel_ids\":[]}");
+            assertThatThrownBy(() -> service.editGuildOnboarding(null, "{\"enabled\":true}"))
+                    .hasMessageContaining("missing prompts");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET");
+        }
+    }
+
+    @Test
+    void channelPermissionReportsUseEffectiveMemberAndRolePermissions() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var guild = mock(Guild.class);
+        var channel = mock(net.dv8tion.jda.api.entities.channel.concrete.TextChannel.class);
+        var member = mock(net.dv8tion.jda.api.entities.Member.class);
+        var role = mock(net.dv8tion.jda.api.entities.Role.class);
+        var retrieveMember = mock(net.dv8tion.jda.api.requests.restaction.CacheRestAction.class);
+        when(jda.getGuildById(GUILD)).thenReturn(guild);
+        doReturn(channel).when(guild).getGuildChannelById(TARGET);
+        when(channel.getId()).thenReturn(TARGET);
+        doReturn(retrieveMember).when(guild).retrieveMemberById(APP);
+        when(retrieveMember.complete()).thenReturn(member);
+        when(guild.getRoleById(OTHER_GUILD)).thenReturn(role);
+        when(member.getId()).thenReturn(APP);
+        when(role.getId()).thenReturn(OTHER_GUILD);
+        var view = net.dv8tion.jda.api.Permission.VIEW_CHANNEL;
+        var send = net.dv8tion.jda.api.Permission.MESSAGE_SEND;
+        when(member.getPermissions(channel)).thenReturn(java.util.EnumSet.of(view));
+        when(role.getPermissions(channel)).thenReturn(java.util.EnumSet.of(view, send));
+
+        var service = new ChannelPermissionService(jda);
+        assertThat(service.getChannelMemberPermissions(GUILD, TARGET, APP))
+                .isEqualTo("Member %s in channel %s: %d (%s)".formatted(APP, TARGET, view.getRawValue(), view.getName()));
+        assertThat(service.getChannelRolePermissions(GUILD, TARGET, OTHER_GUILD))
+                .startsWith("Role %s in channel %s: %d".formatted(OTHER_GUILD, TARGET, view.getRawValue() | send.getRawValue()))
+                .contains(view.getName(), send.getName());
     }
 
     @Test
@@ -225,8 +276,10 @@ class DiscordParityToolsTest {
             transport.replies.add(large);
             assertThatThrownBy(() -> service.listGuildMembers(null, 25, null))
                     .hasMessageContaining("Request fewer results");
-            assertThatThrownBy(() -> service.getGuildOnboarding(null))
-                    .hasMessage("Discord response exceeded the 256,000-character limit.");
+            var truncated = DataObject.fromJson(service.getGuildOnboarding(null));
+            assertThat(truncated.getBoolean("truncated")).isTrue();
+            assertThat(truncated.getInt("responseCharacters")).isGreaterThan(256_000);
+            assertThat(truncated.getString("jsonPrefix")).startsWith("{").hasSize(16_000);
         }
     }
 

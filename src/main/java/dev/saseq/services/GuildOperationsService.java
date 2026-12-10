@@ -15,11 +15,17 @@ import org.springframework.stereotype.Service;
 
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
 @Service
 public class GuildOperationsService {
+    public static final int MAX_ONBOARDING_CHARACTERS = 1_000_000;
+    private static final String ONBOARDING = "guilds/{guild_id}/onboarding";
+    private static final Map<String, DataType> ONBOARDING_FIELDS = Map.of(
+            "prompts", DataType.ARRAY, "default_channel_ids", DataType.ARRAY,
+            "enabled", DataType.BOOLEAN, "mode", DataType.INT);
     private static final String AUTOMOD = "guilds/{guild_id}/auto-moderation/rules";
     private static final String AUTOMOD_RULE = AUTOMOD + "/{rule_id}";
     private static final String STICKERS = "guilds/{guild_id}/stickers";
@@ -57,21 +63,32 @@ public class GuildOperationsService {
     @Tool(name = "get_guild_onboarding", description = "Read the server's onboarding prompts and default channel IDs")
     public String getGuildOnboarding(
             @ToolParam(description = "Discord server ID", required = false) String guildId) {
-        return request(Method.GET, "guilds/{guild_id}/onboarding", null, getGuildId(guildId));
+        return request(Method.GET, ONBOARDING, null, getGuildId(guildId));
     }
 
-    @Tool(name = "edit_guild_onboarding", description = "Replace the server onboarding configuration with a complete configuration")
-    public String editGuildOnboarding(
+    @Tool(name = "edit_guild_onboarding", description = "Update selected server onboarding fields. Supplied prompts or default channels replace that list.")
+    public synchronized String editGuildOnboarding(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
-            @ToolParam(description = "Complete Discord onboarding JSON with prompts, default_channel_ids, enabled, and mode") String onboardingJson) {
+            @ToolParam(description = "Onboarding JSON fields to change: prompts, default_channel_ids, enabled, or mode") String onboardingJson) {
         String target = getGuildId(guildId);
-        DataObject body = fields(onboardingJson, Set.of("prompts", "default_channel_ids", "enabled", "mode"));
-        if (!body.isType("prompts", DataType.ARRAY) || !body.isType("default_channel_ids", DataType.ARRAY)
-                || !body.isType("enabled", DataType.BOOLEAN) || !body.isType("mode", DataType.INT)) {
-            throw new IllegalArgumentException("Onboarding replacement requires prompts, default_channel_ids, enabled, and mode");
+        DataObject patch = fields(onboardingJson, ONBOARDING_FIELDS.keySet(), MAX_ONBOARDING_CHARACTERS);
+        validateOnboarding(target, patch);
+        DataObject current = DiscordRest.readCompleteObject(jda,
+                DiscordRest.route(Method.GET, ONBOARDING, target), MAX_ONBOARDING_CHARACTERS);
+        DataObject replacement = DataObject.empty();
+        for (var field : ONBOARDING_FIELDS.entrySet()) {
+            String name = field.getKey();
+            DataObject source = patch.hasKey(name) ? patch : current;
+            if (!source.hasKey(name) || !source.isType(name, field.getValue())) {
+                throw new IllegalStateException("Discord onboarding is missing " + name
+                        + " or returned an invalid value; no update was sent");
+            }
+            replacement.put(name, source.get(name));
         }
-        validateOnboarding(target, body);
-        return request(Method.PUT, "guilds/{guild_id}/onboarding", body, target);
+        if (replacement.toString().length() > MAX_ONBOARDING_CHARACTERS) {
+            throw new IllegalArgumentException("The combined onboarding configuration exceeds the supported size");
+        }
+        return request(Method.PUT, ONBOARDING, replacement, target);
     }
 
     @Tool(name = "get_guild_welcome_screen", description = "Read the server's welcome screen")
@@ -300,11 +317,18 @@ public class GuildOperationsService {
     }
 
     private void validateOnboarding(String guildId, DataObject body) {
+        ONBOARDING_FIELDS.forEach((field, type) -> requireOnboardingType(body, field, type));
         validateChannels(guildId, body, "default_channel_ids");
         forEachObject(body, "prompts", prompt -> forEachObject(prompt, "options", option -> {
             validateChannels(guildId, option, "channel_ids");
             validateRoles(guildId, option, "role_ids");
         }));
+    }
+
+    private static void requireOnboardingType(DataObject body, String field, DataType type) {
+        if (body.hasKey(field) && !body.isType(field, type)) {
+            throw new IllegalArgumentException("Invalid onboarding " + field + ": expected " + type);
+        }
     }
 
     private void validateChannels(String guildId, DataObject object, String key) {
@@ -336,8 +360,12 @@ public class GuildOperationsService {
     }
 
     private static DataObject fields(String json, Set<String> allowed) {
-        if (json == null || json.length() > 16_384) {
-            throw new IllegalArgumentException("Provide a JSON object of at most 16,384 characters");
+        return fields(json, allowed, 16_384);
+    }
+
+    private static DataObject fields(String json, Set<String> allowed, int limit) {
+        if (json == null || json.length() > limit) {
+            throw new IllegalArgumentException("Provide a JSON object of at most " + limit + " characters");
         }
         DataObject body = DataObject.fromJson(json);
         if (body.keys().isEmpty() || !allowed.containsAll(body.keys())) {

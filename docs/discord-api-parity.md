@@ -13,7 +13,7 @@ This change brings the fork closer to the Discord app in Executor for day-to-day
 
 The comparison uses Executor's 245-tool catalog. The fork gives equivalent ways to complete common bot tasks even when an operation maps to an existing tool with a different name. The remaining catalog includes OAuth2 user/account actions, interaction-token responses, OAuth-managed command permission overrides, commerce, partner SDKs, lobbies, organization-wide integrations and templates, and deprecated aliases. It also includes specialized actions such as cross-server sound playback and temporary voice status. The current addition keeps media uploads inline and bounded. Button clicks still require the handler for the bot application that owns the component.
 
-For onboarding, read the current configuration and submit all four writable fields when replacing it. This keeps an enable or disable request from dropping prompts or default channels. Vanity invite and audit log reads require explicit grants in guild-scoped deployments.
+For onboarding, send the fields you want to change. The MCP reads the current configuration and preserves the rest before making Discord’s replacement request. A supplied prompt or channel list replaces that complete list. Vanity invite and audit log reads require explicit grants in guild-scoped deployments.
 
 Discord permissions, bot installation, gateway state, feature eligibility, and channel type still apply. Scheduled event exceptions are present in Discord's preview spec and may need private provider verification before enabling the new write tools for staff.
 

@@ -36,17 +36,35 @@ final class DiscordRest {
     }
 
     static String request(JDA jda, Route.CompiledRoute route, DataObject body) {
+        String result = execute(jda, route, body);
+        if (result.length() <= MAX_RESPONSE_CHARACTERS) {
+            return result;
+        }
+        if (route.getMethod() != Method.GET) {
+            throw new IllegalStateException("Discord response exceeded the 256,000-character limit."
+                    + " Verify the resulting state before retrying the write.");
+        }
+        String path = route.getCompiledRoute();
+        if (path.contains("?limit=") || path.contains("&limit=")) {
+            throw new IllegalStateException("Discord response exceeded the 256,000-character limit. Request fewer results.");
+        }
+        return DataObject.empty().put("truncated", true).put("responseCharacters", result.length())
+                .put("jsonPrefix", result.substring(0, result.offsetByCodePoints(0, 16_000))).toString();
+    }
+
+    static DataObject readCompleteObject(JDA jda, Route.CompiledRoute route, int maxCharacters) {
+        String result = execute(jda, route, null);
+        if (result.length() > maxCharacters) {
+            throw new IllegalStateException("Discord returned too much configuration data to preserve during the update");
+        }
+        return DataObject.fromJson(result);
+    }
+
+    private static String execute(JDA jda, Route.CompiledRoute route, DataObject body) {
         String result = new RestActionImpl<String>(jda, route, body,
                 (response, request) -> response.code == 204 ? "" : response.getString()).complete();
         if (result == null) {
             throw new IllegalStateException("Discord response unavailable");
-        }
-        if (result.length() > MAX_RESPONSE_CHARACTERS) {
-            String path = route.getCompiledRoute();
-            String advice = path.contains("?limit=") || path.contains("&limit=")
-                    ? " Request fewer results."
-                    : route.getMethod() == Method.GET ? "" : " Verify the resulting state before retrying the write.";
-            throw new IllegalStateException("Discord response exceeded the 256,000-character limit." + advice);
         }
         return result;
     }

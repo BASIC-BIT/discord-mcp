@@ -110,6 +110,7 @@ public final class McpAccessPolicy {
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
+            "edit_guild_onboarding.onboardingJson", GuildOperationsService.MAX_ONBOARDING_CHARACTERS,
             "create_guild_soundboard_sound.audioData", GuildOperationsService.MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS,
             "create_guild_sticker.fileData", GuildOperationsService.MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS,
             "send_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
@@ -251,7 +252,7 @@ public final class McpAccessPolicy {
             Map.entry("edit_guild_soundboard_sound", Set.of("guildId", "soundId", "name", "volume")),
             Map.entry("delete_guild_soundboard_sound", Set.of("guildId", "soundId")),
             Map.entry("send_soundboard_sound", Set.of("channelId", "soundId")),
-            Map.entry("list_default_soundboard_sounds", Set.of()),
+            Map.entry("list_default_soundboard_sounds", Set.of("guildId")),
             Map.entry("list_guild_scheduled_event_occurrence_users", Set.of(
                     "guildId", "eventId", "originalScheduledStartTime", "limit", "after")),
             Map.entry("restore_guild_scheduled_event_occurrence", Set.of(
