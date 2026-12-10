@@ -902,7 +902,7 @@ class MessageServiceTest {
             "success, published, 1, true",
             "rate limit, failed, 0, false",
             "transport error, unknown, 0, false",
-            "already published, published, 0, false",
+            "already published, published, 1, false",
             "permission denied, failed, 0, false",
             "server error, unknown, 0, false"
     })
@@ -948,7 +948,7 @@ class MessageServiceTest {
                 }
             }
         })) {
-            String text = usePayload ? null : "text";
+            String text = usePayload ? "" : "text";
             String payload = usePayload ? "{\"content\":\"text\"}" : null;
             DataObject result = DataObject.fromJson(messageService.sendMessage(CHANNEL_ID, text, payload, null, true));
             assertThat(result.getString("messageId")).isEqualTo(MESSAGE_ID);
@@ -1070,7 +1070,7 @@ class MessageServiceTest {
         when(edit.complete()).thenReturn(message);
         when(message.getJumpUrl()).thenReturn(JUMP_URL);
 
-        String result = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 1, """
+        String result = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "", null, null, 1, """
                 {"title":"New","description":null,"color":1193046,
                  "author":{"name":"Staff","url":"https://example.com"},
                  "footer":{"text":"Keep this"},

@@ -3,6 +3,9 @@ package dev.saseq.configs;
 import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
+import net.dv8tion.jda.api.entities.sticker.Sticker;
+import net.dv8tion.jda.api.entities.sticker.StickerSnowflake;
+import net.dv8tion.jda.api.entities.sticker.StickerUnion;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -568,9 +571,8 @@ public final class McpAccessPolicy {
                 throw new SecurityException(TARGET_ACCESS_DENIED);
             }
             TargetArgument payload = parsed.get("payloadJson");
-            if (payload != null && payload.token() != JsonToken.VALUE_NULL
-                    && !allowedGuilds.containsAll(referencedMessageGuilds(payload))) {
-                throw new SecurityException(TARGET_ACCESS_DENIED);
+            if (payload != null && payload.token() != JsonToken.VALUE_NULL) {
+                enforcePayloadScope(payload);
             }
             if ("create_invite".equals(delegate.getToolDefinition().name())) {
                 requirePositiveInviteBound(parsed.get("maxAge"), "maxAge");
@@ -710,14 +712,15 @@ public final class McpAccessPolicy {
         return guildIds;
     }
 
-    private Set<String> referencedMessageGuilds(TargetArgument payload) {
-        if (payload == null || payload.token() != JsonToken.VALUE_STRING) {
+    private void enforcePayloadScope(TargetArgument payload) {
+        if (payload.token() != JsonToken.VALUE_STRING) {
             throw new IllegalArgumentException("payloadJson must be a valid JSON object");
         }
         if (payload.text().isBlank()) {
-            return Set.of();
+            return;
         }
         Map<String, TargetArgument> targets = new LinkedHashMap<>();
+        Set<String> stickerIds = new LinkedHashSet<>();
         try (JsonParser parser = messagePayloadMapper.tokenStreamFactory().createParser(payload.text())) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalArgumentException("payloadJson must be a valid JSON object");
@@ -727,6 +730,8 @@ public final class McpAccessPolicy {
                 JsonToken value = parser.nextToken();
                 if ("message_reference".equals(field) && value != JsonToken.VALUE_NULL) {
                     readMessageReference(parser, targets);
+                } else if ("sticker_ids".equals(field) && value != JsonToken.VALUE_NULL) {
+                    readStickerIds(parser, stickerIds);
                 } else {
                     parser.skipChildren();
                 }
@@ -735,9 +740,35 @@ public final class McpAccessPolicy {
                 throw new IllegalArgumentException("payloadJson must contain one JSON object");
             }
         } catch (RuntimeException error) {
-            throw new IllegalArgumentException("payloadJson must be a valid JSON object with a valid message_reference", error);
+            throw new IllegalArgumentException("payloadJson must be a valid JSON object with valid Discord references", error);
         }
-        return resolveGuildIds(targets, targets.keySet());
+        if (!allowedGuilds.containsAll(resolveGuildIds(targets, targets.keySet()))) {
+            throw new SecurityException(TARGET_ACCESS_DENIED);
+        }
+        for (String id : stickerIds) {
+            StickerUnion sticker = jda.retrieveSticker(StickerSnowflake.fromId(id)).complete();
+            if (sticker != null && sticker.getType() == Sticker.Type.STANDARD) {
+                continue;
+            }
+            if (sticker == null || sticker.getType() != Sticker.Type.GUILD
+                    || !allowedGuilds.contains(sticker.asGuildSticker().getGuildId())) {
+                throw new SecurityException(TARGET_ACCESS_DENIED);
+            }
+        }
+    }
+
+    private static void readStickerIds(JsonParser parser, Set<String> stickerIds) {
+        if (parser.currentToken() != JsonToken.START_ARRAY) {
+            throw new IllegalArgumentException("sticker_ids must be an array");
+        }
+        int count = 0;
+        JsonToken token;
+        while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
+            if (++count > 3 || (token != JsonToken.VALUE_STRING && token != JsonToken.VALUE_NUMBER_INT)) {
+                throw new IllegalArgumentException("sticker_ids must contain at most three Discord snowflakes");
+            }
+            stickerIds.add(DiscordSnowflake.canonicalize(parser.getText()));
+        }
     }
 
     private static void readMessageReference(JsonParser parser, Map<String, TargetArgument> targets) {

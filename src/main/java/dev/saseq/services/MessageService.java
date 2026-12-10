@@ -139,7 +139,9 @@ public class MessageService {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
         }
-        if (message != null) {
+        if (omitBlank(payloadJson) != null) {
+            message = omitBlank(message);
+        } else if (message != null) {
             payloadJson = omitBlank(payloadJson);
         }
         filesJson = omitBlank(filesJson);
@@ -423,6 +425,9 @@ public class MessageService {
         if (messageId == null || messageId.isEmpty()) {
             throw new IllegalArgumentException("messageId cannot be null");
         }
+        if (omitBlank(payloadJson) != null || embedIndex != null) {
+            newMessage = omitBlank(newMessage);
+        }
         if (newMessage != null || embedIndex != null) {
             payloadJson = omitBlank(payloadJson);
         }
@@ -645,6 +650,7 @@ public class MessageService {
                     .put("retryAfterMillis", error.getRetryAfter());
         } catch (ErrorResponseException error) {
             if (error.getErrorResponse() == ErrorResponse.ALREADY_CROSSPOSTED) {
+                latest.put("flags", latest.getLong("flags", 0) | Message.MessageFlag.CROSSPOSTED.getValue());
                 publication.put("status", "published");
             } else {
                 int status = error.getResponse() == null ? 0 : error.getResponse().code;

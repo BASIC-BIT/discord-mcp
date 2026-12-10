@@ -290,7 +290,8 @@ Message Content Intent in Discord. If using a tool allowlist, include `get_messa
 A forward copies the original message into the destination.
 Payloads support Discord components and creation fields such as `tts`. Interactive buttons with
 a `custom_id` require a bot interaction handler. Payload edits and embed patches require a
-message authored by this bot.
+message authored by this bot. Guild-scoped deployments can use standard stickers and custom stickers
+from their allowed guilds.
 
 An edit requires at least one field or upload. The payload edit receipt includes the bot-authored
 message after the write. Omitted fields are kept and supplied arrays replace their lists. Leave

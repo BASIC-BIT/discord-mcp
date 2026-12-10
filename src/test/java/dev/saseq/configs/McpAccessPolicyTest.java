@@ -19,6 +19,11 @@ import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
+import net.dv8tion.jda.api.entities.sticker.GuildSticker;
+import net.dv8tion.jda.api.entities.sticker.Sticker;
+import net.dv8tion.jda.api.entities.sticker.StickerSnowflake;
+import net.dv8tion.jda.api.entities.sticker.StickerUnion;
+import net.dv8tion.jda.api.requests.RestAction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -42,6 +47,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -961,6 +967,37 @@ class McpAccessPolicyTest {
                 "payloadJson", reference.formatted(CHANNEL)));
         tool.call(allowed);
         assertThat(forwarded.get()).isEqualTo(allowed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {ALLOWED_GUILD, DENIED_GUILD, "standard"})
+    @SuppressWarnings("unchecked")
+    void stickerReferencesRespectGuildScope(String source) {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        StickerUnion sticker = mock(StickerUnion.class);
+        boolean standard = source.equals("standard");
+        when(sticker.getType()).thenReturn(standard ? Sticker.Type.STANDARD : Sticker.Type.GUILD);
+        if (!standard) {
+            GuildSticker custom = mock(GuildSticker.class);
+            when(sticker.asGuildSticker()).thenReturn(custom);
+            when(custom.getGuildId()).thenReturn(source);
+        }
+        RestAction<StickerUnion> retrieve = mock(RestAction.class);
+        when(jda.retrieveSticker(any(StickerSnowflake.class))).thenReturn(retrieve);
+        when(retrieve.complete()).thenReturn(sticker);
+        AtomicReference<String> forwarded = new AtomicReference<>();
+        ToolCallback tool = only(policy(jda, ALLOWED_GUILD, "send_message", "").apply(
+                ToolCallbackProvider.from(callback("send_message", schema("channelId", "payloadJson"), forwarded))));
+        String args = new ObjectMapper().writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", "{\"sticker_ids\":[\"987654321098765432\"]}"));
+        if (source.equals(DENIED_GUILD)) {
+            assertThatThrownBy(() -> tool.call(args)).isInstanceOf(SecurityException.class);
+            assertThat(forwarded.get()).isNull();
+        } else {
+            tool.call(args);
+            assertThat(forwarded.get()).isSameAs(args);
+        }
     }
 
     @ParameterizedTest
