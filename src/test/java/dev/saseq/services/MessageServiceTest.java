@@ -1192,6 +1192,22 @@ class MessageServiceTest {
         verify(message, never()).editMessageEmbeds(any(List.class));
     }
 
+    @Test
+    void patchCannotSilentlyRemoveAnEmbedUrlWithItsTitle() {
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        MessageEmbed embed = new EmbedBuilder().setTitle("Agenda", "https://example.com/agenda")
+                .setDescription("Keep this").build();
+        when(message.getEmbeds()).thenReturn(List.of(embed));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"title\":null}")).hasMessage("An embed URL requires a title. Clear url together with title.");
+        assertThat(embed.toData().getString("title")).isEqualTo("Agenda");
+        assertThat(embed.toData().getString("url")).isEqualTo("https://example.com/agenda");
+        verify(message, never()).editMessageEmbeds(any(List.class));
+    }
+
     @SuppressWarnings("unchecked")
     private Message stubAnnouncement(Message message) {
         NewsChannel channel = mock(NewsChannel.class);

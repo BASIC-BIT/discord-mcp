@@ -478,7 +478,7 @@ public class MessageService {
                     + "cannot be edited without risking those embeds");
         }
 
-        DataObject data = embeds.get(embedIndex).toData();
+        DataObject data = DataObject.fromJson(embeds.get(embedIndex).toData().toString());
         patch.forEach((key, value) -> {
             if (value == null) {
                 data.remove(key);
@@ -486,6 +486,9 @@ public class MessageService {
                 data.put(key, value);
             }
         });
+        if (data.isNull("title") && !data.isNull("url")) {
+            throw new IllegalArgumentException("An embed URL requires a title. Clear url together with title.");
+        }
         EmbedBuilder updated = EmbedBuilder.fromData(data);
         if (updated.isEmpty()) {
             throw new IllegalArgumentException("embedPatchJson would leave an empty embed");

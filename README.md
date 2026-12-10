@@ -292,9 +292,11 @@ Payloads support Discord components and creation fields such as `tts`. Interacti
 a `custom_id` require a bot interaction handler. Payload edits and embed patches require a
 message authored by this bot.
 
-An edit requires at least one field or upload. Omitted fields are kept and supplied arrays replace
-the corresponding lists. Use
-`embedIndex` and `embedPatchJson` to change one embed and keep its siblings. The connector caps
+An edit requires at least one field or upload. The payload edit receipt includes the bot-authored
+message after the write. Omitted fields are kept and supplied arrays replace their lists. Leave
+`attachments` out to append files, or supply the full list of
+retained and new attachments to replace it. Use `embedIndex` and `embedPatchJson` to change one
+embed and keep its siblings. The connector caps
 `payloadJson` at 1,048,576 characters and `filesJson` at 2,800,000 characters, including base64
 and file metadata. That leaves room for about 2 MiB of inline file data per message. The cap
 limits memory use because inline uploads are buffered. Larger uploads can use `send_file` with
