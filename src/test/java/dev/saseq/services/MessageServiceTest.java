@@ -725,16 +725,17 @@ class MessageServiceTest {
                 .hasMessage("messageId cannot be null");
     }
 
-    @Test
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.NullAndEmptySource
     @SuppressWarnings("unchecked")
-    void textSendAndEditKeepTheirOriginalResponses() {
+    void textSendAndEditKeepTheirOriginalResponses(String unused) {
         TextChannel channel = stubChannel();
         Message message = mock(Message.class);
         MessageCreateAction send = mock(MessageCreateAction.class);
         when(channel.sendMessage("hello")).thenReturn(send);
         when(send.complete()).thenReturn(message);
         when(message.getJumpUrl()).thenReturn(JUMP_URL);
-        assertThat(messageService.sendMessage(CHANNEL_ID, "hello", null, null, null))
+        assertThat(messageService.sendMessage(CHANNEL_ID, "hello", unused, unused, null))
                 .isEqualTo("Message sent successfully. Message link: " + JUMP_URL);
 
         RestAction<Message> retrieve = mock(RestAction.class);
@@ -743,7 +744,7 @@ class MessageServiceTest {
         MessageEditAction edit = mock(MessageEditAction.class);
         when(message.editMessage("updated")).thenReturn(edit);
         when(edit.complete()).thenReturn(message);
-        assertThat(messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "updated", null, null, null, null))
+        assertThat(messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "updated", unused, unused, null, unused))
                 .isEqualTo("Message edited successfully. Message link: " + JUMP_URL);
     }
 

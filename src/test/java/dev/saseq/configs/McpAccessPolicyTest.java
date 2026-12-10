@@ -1037,6 +1037,9 @@ class McpAccessPolicyTest {
         String payloadCall = json.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", "{}"));
         send.call(payloadCall);
         assertThat(forwarded.get()).isSameAs(payloadCall);
+        String textCall = json.writeValueAsString(Map.of("channelId", CHANNEL, "message", "hello", "payloadJson", ""));
+        send.call(textCall);
+        assertThat(forwarded.get()).isSameAs(textCall);
 
         var enabled = policy(jda, guilds, "send_message,publish_message", "").apply(provider);
         var richSchema = json.readTree(enabled.getToolCallbacks()[0].getToolDefinition().inputSchema());

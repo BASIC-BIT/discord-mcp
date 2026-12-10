@@ -714,6 +714,9 @@ public final class McpAccessPolicy {
         if (payload == null || payload.token() != JsonToken.VALUE_STRING) {
             throw new IllegalArgumentException("payloadJson must be a valid JSON object");
         }
+        if (payload.text().isBlank()) {
+            return Set.of();
+        }
         Map<String, TargetArgument> targets = new LinkedHashMap<>();
         try (JsonParser parser = messagePayloadMapper.tokenStreamFactory().createParser(payload.text())) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {

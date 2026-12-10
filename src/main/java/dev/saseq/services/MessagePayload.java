@@ -47,8 +47,8 @@ final class MessagePayload {
 
     static RequestBody create(Map<String, Object> payload, String filesJson) {
         List<Map<String, Object>> files = parseFiles(filesJson);
-        if (!files.isEmpty() && payload.get("attachments") instanceof List<?> attachments) {
-            attachmentIds(attachments);
+        if (!files.isEmpty() && payload.containsKey("attachments")) {
+            requireListedUploads(payload.get("attachments"), uploadIds(files));
         }
         return build(payload, files, CREATE_FIELDS);
     }
@@ -68,9 +68,7 @@ final class MessagePayload {
 
     private static void prepareEditAttachments(Map<String, Object> payload, List<Map<String, Object>> files,
                                                List<String> retainedAttachmentIds) {
-        List<String> uploadIds = files.stream()
-                .map(file -> requireMultipartId(file.get("id"), "filesJson upload"))
-                .toList();
+        List<String> uploadIds = uploadIds(files);
         if (!payload.containsKey("attachments")) {
             // Discord replaces the attachment list on multipart PATCH unless these IDs are sent back.
             List<Map<String, String>> attachments = new ArrayList<>();
@@ -79,7 +77,15 @@ final class MessagePayload {
             payload.put("attachments", attachments);
             return;
         }
-        if (!(payload.get("attachments") instanceof List<?> attachments)
+        requireListedUploads(payload.get("attachments"), uploadIds);
+    }
+
+    private static List<String> uploadIds(List<Map<String, Object>> files) {
+        return files.stream().map(file -> requireMultipartId(file.get("id"), "filesJson upload")).toList();
+    }
+
+    private static void requireListedUploads(Object value, List<String> uploadIds) {
+        if (!(value instanceof List<?> attachments)
                 || !attachmentIds(attachments).containsAll(uploadIds)) {
             throw new IllegalArgumentException("payloadJson attachments must include an entry for each filesJson upload ID");
         }

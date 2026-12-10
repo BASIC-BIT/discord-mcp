@@ -35,6 +35,16 @@ class MessagePayloadTest {
     }
 
     @Test
+    void createRequiresEachUploadInAnExplicitAttachmentList() {
+        String files = """
+                [{"id":0,"filename":"note.txt","dataBase64":"YQ=="}]
+                """;
+        assertThatThrownBy(() -> create("{\"attachments\":[]}", files))
+                .hasMessageContaining("attachments must include an entry for each filesJson upload ID");
+        assertThat(create("{\"attachments\":[{\"id\":0}]}", files)).isInstanceOf(MultipartBody.class);
+    }
+
+    @Test
     void payloadFieldsArePinnedForGuildScopeReview() {
         assertThat(MessagePayload.CREATE_FIELDS).containsExactlyInAnyOrder("content", "nonce", "tts",
                 "embeds", "allowed_mentions", "message_reference", "components", "sticker_ids",

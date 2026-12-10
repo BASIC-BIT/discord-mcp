@@ -139,6 +139,10 @@ public class MessageService {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
         }
+        if (message != null) {
+            payloadJson = omitBlank(payloadJson);
+        }
+        filesJson = omitBlank(filesJson);
         if ((message == null) == (payloadJson == null) || (message != null && message.isEmpty())) {
             throw new IllegalArgumentException("Provide exactly one of nonempty message or payloadJson");
         }
@@ -419,6 +423,13 @@ public class MessageService {
         if (messageId == null || messageId.isEmpty()) {
             throw new IllegalArgumentException("messageId cannot be null");
         }
+        if (newMessage != null || embedIndex != null) {
+            payloadJson = omitBlank(payloadJson);
+        }
+        if (embedIndex == null) {
+            embedPatchJson = omitBlank(embedPatchJson);
+        }
+        filesJson = omitBlank(filesJson);
         if ((embedIndex == null) != (embedPatchJson == null)) {
             throw new IllegalArgumentException("Provide embedIndex and embedPatchJson together");
         }
@@ -555,6 +566,10 @@ public class MessageService {
                     return "inline".equals(key) ? entry.getValue() instanceof Boolean
                             : entry.getValue() instanceof String;
                 });
+    }
+
+    private static String omitBlank(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     private static void requirePayloadForFiles(String payloadJson, String filesJson) {
