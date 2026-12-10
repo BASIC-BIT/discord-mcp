@@ -63,9 +63,6 @@ public final class McpAccessPolicy {
     private static final String TARGET_ACCESS_DENIED =
             "Discord target is unavailable to the bot or is outside the allowed guild scope "
                     + "(archived threads and forum posts may be absent from the channel cache)";
-    private static final Set<String> COMPATIBILITY_ALIASES = Set.of(
-            "find_channel", "find_category", "list_channels_in_category", "list_forum_channels",
-            "get_forum_channel_info", "list_forum_tags");
     private static final Set<String> EXPLICIT_ONLY_WHEN_GUILD_SCOPED = Set.of(
             "create_invite", "list_invites", "create_webhook", "list_webhooks",
             "get_guild_vanity_invite", "list_guild_audit_log", "list_guild_members",
@@ -485,11 +482,8 @@ public final class McpAccessPolicy {
         }
 
         ToolCallback[] selected = Arrays.stream(raw)
-                .filter(callback -> {
-                    String name = callback.getToolDefinition().name();
-                    return allowedTools.isEmpty() ? !COMPATIBILITY_ALIASES.contains(name)
-                            : allowedTools.contains(name);
-                })
+                .filter(callback -> allowedTools.isEmpty()
+                        || allowedTools.contains(callback.getToolDefinition().name()))
                 .toArray(ToolCallback[]::new);
 
         if (allowedGuilds.isEmpty()) {

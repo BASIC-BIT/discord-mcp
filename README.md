@@ -238,9 +238,9 @@ Important guild-scope behavior:
 - `publish_message` is also omitted unless explicitly allowlisted, because publishing delivers
   the message to every server following the announcement channel, outside the allowed guild
   scope, and cannot be undone. The same grant applies to `send_message` with `crosspost: true`.
-- Retired tool names remain available through explicit grants during migration. The
-  [coverage guide](docs/discord-api-parity.md#consolidated-tools-and-compatibility) maps the names and
-  explains when the combined tool has a broader grant.
+- Existing channel and forum tools remain available alongside the combined tools. The
+  [coverage guide](docs/discord-api-parity.md#consolidated-tools-and-compatibility) maps their overlap
+  and explains when a combined tool has a broader grant.
 - Guild and channel IDs must be JSON strings. Every argument name and supported schema shape is
   pinned per tool. New, changed, or undeclared arguments fail closed instead of silently widening
   access.
@@ -805,6 +805,7 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`create_text_channel`](): Create a new text channel
 - [`edit_text_channel`](): Edit settings of a text channel (name, topic, nsfw, slowmode, category, position)
 - [`delete_channel`](): Delete a channel
+- [`find_channel`](): Find a channel type and ID using name and server ID
 - [`list_channels`](): List server channels, optionally filtering by exact name, type, or category
 - [`get_channel_info`](): Get channel details, including forum settings and tags
 - [`move_channel`](): Move a channel to another category and/or change its position
@@ -813,6 +814,8 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`create_category`](): Create a new category for channels
 - [`edit_category`](): Edit a category (rename or move position)
 - [`delete_category`](): Delete a category
+- [`find_category`](): Find a category ID using name and server ID
+- [`list_channels_in_category`](): List channels in a specific category
 
 #### Webhook Management
 - [`create_webhook`](): Create a new webhook on a specific channel
@@ -882,6 +885,9 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 #### Forum Management
 - [`create_forum_channel`](): Create a new forum channel
 - [`edit_forum_channel`](): Edit settings of a forum channel (name, topic, nsfw, slowmode, category, position, default sort, default layout)
+- [`list_forum_channels`](): List all forum channels in the server
+- [`get_forum_channel_info`](): Get detailed information about a forum channel including tags and settings
+- [`list_forum_tags`](): List all available tags in a forum channel
 - [`create_forum_post`](): Create a new forum post (thread) with an initial message in a forum channel
 - [`list_forum_posts`](): List active posts (threads) in a forum channel
 - [`modify_forum_post`](): Modify a forum post: lock/unlock, archive/unarchive, pin/unpin, or change applied tags

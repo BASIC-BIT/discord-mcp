@@ -21,9 +21,9 @@ Discord permissions, bot installation, gateway state, feature eligibility, and c
 
 ## Consolidated tools and compatibility
 
-The default unscoped catalog exposes 143 tools. The six names that shipped before the consolidation remain available when explicitly listed in `DISCORD_MCP_ALLOWED_TOOLS`. Replace legacy grants only where the deployment should have access to the full replacement tool.
+The default unscoped catalog exposes 149 tools. The six existing channel and forum tools keep their default visibility and their individual grants. Use the combined tools where they fit, and migrate an explicit grant only when the deployment should have access to the full combined operation.
 
-| Current tool | Compatibility and usage |
+| Combined tool | Existing tools and usage |
 | --- | --- |
 | `list_channels` | `find_channel`, `find_category`, `list_channels_in_category`, `list_forum_channels`. Filter by `name`, `type`, or `categoryId`. |
 | `get_channel_info` | `get_forum_channel_info`, `list_forum_tags`. Forum responses include settings and tags. |
