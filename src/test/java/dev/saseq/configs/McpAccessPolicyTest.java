@@ -19,7 +19,15 @@ import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
+import net.dv8tion.jda.api.entities.sticker.GuildSticker;
+import net.dv8tion.jda.api.entities.sticker.Sticker;
+import net.dv8tion.jda.api.entities.sticker.StickerSnowflake;
+import net.dv8tion.jda.api.entities.sticker.StickerUnion;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.requests.RestAction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -40,6 +48,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -504,6 +513,27 @@ class McpAccessPolicyTest {
     }
 
     @Test
+    void sendWithCrosspostRequiresTheExistingBroadcastGrant() {
+        JDA jda = mock(JDA.class);
+        assertThatThrownBy(() -> policy(jda, ALLOWED_GUILD, "", "").requirePublishAccess())
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> policy(jda, "", "send_message", "").requirePublishAccess())
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> policy(jda, "", "", "").requirePublishAccess())
+                .isInstanceOf(SecurityException.class);
+        policy(jda, ALLOWED_GUILD, "send_message,publish_message", "").requirePublishAccess();
+    }
+
+    @Test
+    void forwardingRespectsTheReadToolAllowlist() {
+        JDA jda = mock(JDA.class);
+        assertThatThrownBy(() -> policy(jda, ALLOWED_GUILD, "send_message", "").requireForwardAccess())
+                .isInstanceOf(SecurityException.class).hasMessageContaining("get_message");
+        policy(jda, ALLOWED_GUILD, "send_message,get_message", "").requireForwardAccess();
+        policy(jda, ALLOWED_GUILD, "", "").requireForwardAccess();
+    }
+
+    @Test
     void filesystemToolsRequireExplicitOptInWhenGuildScoped() {
         ToolCallback sendFile = callback("send_file",
                 schema("channelId", "fileData", "fileName"), new AtomicReference<>());
@@ -911,6 +941,157 @@ class McpAccessPolicyTest {
         assertThat(McpAccessPolicy.isGuildChannelArgument("userId")).isFalse();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"send_message", "edit_message"})
+    void rawMessageReferencesCannotReadFromOutsideTheAllowedGuild(String toolName) {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
+        AtomicReference<String> forwarded = new AtomicReference<>();
+        ToolCallback tool = policy(jda, ALLOWED_GUILD, toolName, "")
+                .apply(ToolCallbackProvider.from(callback(toolName,
+                        schema("channelId", "payloadJson", "filesJson"), forwarded))).getToolCallbacks()[0];
+        ObjectMapper json = new ObjectMapper();
+        String reference = """
+                {"message_reference":{"type":1,"message_id":"987654321098765432","channel_id":"%s"}}
+                """;
+        String denied = json.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", reference.formatted(OTHER_CHANNEL)));
+        assertThatThrownBy(() -> tool.call(denied)).isInstanceOf(SecurityException.class);
+        String deniedGuild = json.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", """
+                {"message_reference":{"guild_id":"%s","message_id":"987654321098765432"}}
+                """.formatted(DENIED_GUILD)));
+        assertThatThrownBy(() -> tool.call(deniedGuild)).isInstanceOf(SecurityException.class);
+        assertThat(forwarded.get()).isNull();
+
+        String allowed = json.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", reference.formatted(CHANNEL)));
+        tool.call(allowed);
+        assertThat(forwarded.get()).isEqualTo(allowed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {ALLOWED_GUILD, DENIED_GUILD, "standard", "missing"})
+    @SuppressWarnings("unchecked")
+    void stickerReferencesRespectGuildScope(String source) {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        StickerUnion sticker = mock(StickerUnion.class);
+        boolean standard = source.equals("standard");
+        when(sticker.getType()).thenReturn(standard ? Sticker.Type.STANDARD : Sticker.Type.GUILD);
+        if (!standard) {
+            GuildSticker custom = mock(GuildSticker.class);
+            when(sticker.asGuildSticker()).thenReturn(custom);
+            when(custom.getGuildId()).thenReturn(source);
+        }
+        RestAction<StickerUnion> retrieve = mock(RestAction.class);
+        when(jda.retrieveSticker(any(StickerSnowflake.class))).thenReturn(retrieve);
+        boolean missing = source.equals("missing");
+        if (missing) {
+            var unavailable = mock(ErrorResponseException.class);
+            when(retrieve.complete()).thenThrow(unavailable);
+        } else {
+            when(retrieve.complete()).thenReturn(sticker);
+        }
+        AtomicReference<String> forwarded = new AtomicReference<>();
+        ToolCallback tool = only(policy(jda, ALLOWED_GUILD, "send_message", "").apply(
+                ToolCallbackProvider.from(callback("send_message", schema("channelId", "payloadJson"), forwarded))));
+        String args = new ObjectMapper().writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", "{\"sticker_ids\":[\"987654321098765432\"]}"));
+        if (missing || source.equals(DENIED_GUILD)) {
+            assertThatThrownBy(() -> tool.call(args)).isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("outside the allowed guild scope");
+            assertThat(forwarded.get()).isNull();
+        } else {
+            tool.call(args);
+            assertThat(forwarded.get()).isSameAs(args);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"send_message", "edit_message"})
+    void messagePayloadBudgetAppliesOnlyToPayloadFields(String toolName) {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        AtomicReference<String> received = new AtomicReference<>();
+        var provider = ToolCallbackProvider.from(callback(toolName,
+                schema("channelId", "payloadJson", "filesJson",
+                        "send_message".equals(toolName) ? "message" : "newMessage"), received));
+        var arguments = new ObjectMapper();
+        String payload = "{\"content\":\"" + "a".repeat(20_000) + "\"}";
+        String call = arguments.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", payload));
+        ToolCallback tool = only(policy(jda, ALLOWED_GUILD, toolName, "").apply(provider));
+        tool.call(call);
+        assertThat(received.get()).isEqualTo(call);
+        String textArgument = "send_message".equals(toolName) ? "message" : "newMessage";
+        assertThatThrownBy(() -> tool.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
+                textArgument, "a".repeat(20_000))))).hasMessageContaining("maximum supported size");
+        assertThatThrownBy(() -> tool.call(arguments.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", " ".repeat(McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS + 1)))))
+                .hasMessageContaining("payloadJson exceeds the maximum supported size");
+    }
+
+    @Test
+    void richMessagePolicyAccountsForBothLargeArgumentsInTheDocumentBudget() {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        AtomicReference<String> received = new AtomicReference<>();
+        ObjectMapper json = new ObjectMapper();
+        ToolCallback tool = only(policy(jda, ALLOWED_GUILD, "send_message", "")
+                .apply(ToolCallbackProvider.from(callback("send_message",
+                        schema("channelId", "payloadJson", "filesJson"), received))));
+        // Together these cross the file argument cap plus the ordinary document overhead.
+        String call = json.writeValueAsString(Map.of("channelId", CHANNEL,
+                "payloadJson", "{}" + " ".repeat(150_000),
+                "filesJson", "[]" + " ".repeat(McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS - 2)));
+        tool.call(call);
+        assertThat(received.get()).isSameAs(call);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", ALLOWED_GUILD})
+    void startupExplainsInlineUploadsWhenSendFileIsUnavailable(String guilds) {
+        ToolCallback send = callback("send_message",
+                schema("channelId", "message", "payloadJson", "filesJson"), new AtomicReference<>());
+        PrintStream original = System.err;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try {
+            System.setErr(new PrintStream(output, true, StandardCharsets.UTF_8));
+            policy(mock(JDA.class), guilds, "send_message", "").apply(ToolCallbackProvider.from(send));
+        } finally {
+            System.setErr(original);
+        }
+        assertThat(output.toString(StandardCharsets.UTF_8)).contains("Discord message tools include bounded inline uploads.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", ALLOWED_GUILD})
+    void messageSchemasAdvertiseRichArgumentsAndOnlyOfferGrantedCrosspost(String guilds) {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        ObjectMapper json = new ObjectMapper();
+        AtomicReference<String> forwarded = new AtomicReference<>();
+        var provider = ToolCallbackProvider.from(
+                callback("send_message", schema("channelId", "message", "payloadJson", "filesJson", "crosspost"),
+                        forwarded),
+                callback("publish_message", schema("channelId", "messageId"), new AtomicReference<>()));
+        ToolCallback send = only(policy(jda, guilds, "send_message", "").apply(provider));
+        var schemaWithoutCrosspost = json.readTree(send.getToolDefinition().inputSchema());
+        assertThat(schemaWithoutCrosspost.get("properties").propertyNames())
+                .containsExactlyInAnyOrder("channelId", "message", "payloadJson", "filesJson");
+        String payloadCall = json.writeValueAsString(Map.of("channelId", CHANNEL, "payloadJson", "{}"));
+        send.call(payloadCall);
+        assertThat(forwarded.get()).isSameAs(payloadCall);
+        String textCall = json.writeValueAsString(Map.of("channelId", CHANNEL, "message", "hello", "payloadJson", ""));
+        send.call(textCall);
+        assertThat(forwarded.get()).isSameAs(textCall);
+
+        var enabled = policy(jda, guilds, "send_message,publish_message", "").apply(provider);
+        var richSchema = json.readTree(enabled.getToolCallbacks()[0].getToolDefinition().inputSchema());
+        assertThat(richSchema.get("properties").propertyNames())
+                .containsExactlyInAnyOrder("channelId", "message", "payloadJson", "filesJson", "crosspost");
+    }
+
     @Test
     void realToolSurfaceRequiresExplicitGuildScopeReview() {
         ToolCallbackProvider realTools = realToolProvider();
@@ -920,6 +1101,10 @@ class McpAccessPolicyTest {
                         .collect(Collectors.toSet()));
         ToolCallbackProvider scoped = policy(mock(JDA.class), ALLOWED_GUILD, "", "")
                 .apply(realTools);
+        var sendDefinition = Arrays.stream(scoped.getToolCallbacks()).map(ToolCallback::getToolDefinition)
+                .filter(definition -> definition.name().equals("send_message")).findFirst().orElseThrow();
+        assertThat(sendDefinition.description()).doesNotContain("crosspost", "publish_message");
+        assertThat(sendDefinition.inputSchema()).doesNotContain("\"crosspost\"");
         assertThat(Arrays.stream(scoped.getToolCallbacks())
                 .map(callback -> callback.getToolDefinition().name()).sorted().toList())
                 .containsExactly(

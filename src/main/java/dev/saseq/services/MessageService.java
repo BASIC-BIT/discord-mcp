@@ -1,9 +1,17 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
+import dev.saseq.configs.McpAccessPolicy;
+import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.entities.EmbedType;
 import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import net.dv8tion.jda.api.requests.ErrorResponse;
+import net.dv8tion.jda.api.requests.RestAction;
+import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.entities.MessageHistory;
 import net.dv8tion.jda.api.entities.MessageReference;
 import net.dv8tion.jda.api.entities.MessageType;
@@ -13,7 +21,11 @@ import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.utils.FileUpload;
+import net.dv8tion.jda.api.utils.data.DataObject;
+import net.dv8tion.jda.internal.requests.RestActionImpl;
+import okhttp3.RequestBody;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,16 +39,27 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 @Service
 public class MessageService {
+    private static final Set<String> MESSAGE_RECEIPT_FIELDS = Set.of(
+            "id", "channel_id", "flags", "type", "timestamp", "edited_timestamp", "message_reference");
+    private static final Set<String> OWN_MESSAGE_FIELDS = Set.of(
+            "content", "embeds", "components", "attachments", "poll", "sticker_items", "tts",
+            "nonce", "mentions", "mention_roles", "mention_everyone");
+
     private final JDA jda;
+    private final McpAccessPolicy accessPolicy;
 
     /**
      * The only directory {@code send_file} may read local paths from. Unset disables local
@@ -63,8 +86,9 @@ public class MessageService {
     @Value("${DISCORD_MCP_DOWNLOAD_ROOT:}")
     String downloadRoot;
 
-    public MessageService(JDA jda) {
+    public MessageService(JDA jda, McpAccessPolicy accessPolicy) {
         this.jda = jda;
+        this.accessPolicy = accessPolicy;
     }
 
     /**
@@ -96,14 +120,53 @@ public class MessageService {
      * @param message   The content of the message to be sent.
      * @return A confirmation message with a link to the sent message.
      */
-    @Tool(name = "send_message", description = "Send a message to a specific channel")
+    @Tool(name = "send_message", description = "Send a message using text or a Discord JSON payload. "
+            + "Payload sends return the created message as JSON.")
     public String sendMessage(@ToolParam(description = "Discord channel ID") String channelId,
-                              @ToolParam(description = "Message content") String message) {
+                              @ToolParam(description = "Message content for a text-only send",
+                                      required = false) String message,
+                              @ToolParam(description = "Discord Create Message JSON body, including embeds or "
+                                      + "components. Omit message.",
+                                      required = false) String payloadJson,
+                              @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
+                                      + "and optional contentType. Requires payloadJson.",
+                                      required = false) String filesJson,
+                              @ToolParam(description = "Publish to followers after sending to an announcement "
+                                      + "channel. Defaults to false and requires publish_message access. Returns the "
+                                      + "message ID and publication status. Retry unconfirmed or temporarily failed "
+                                      + "publication with publish_message for that ID.",
+                                      required = false) Boolean crosspost) {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
         }
-        if (message == null || message.isEmpty()) {
-            throw new IllegalArgumentException("message cannot be null");
+        payloadJson = omitBlank(payloadJson);
+        if (payloadJson != null) {
+            message = omitBlank(message);
+        }
+        filesJson = omitBlank(filesJson);
+        if ((message == null) == (payloadJson == null) || (message != null && message.isEmpty())) {
+            throw new IllegalArgumentException("Provide exactly one of nonempty message or payloadJson");
+        }
+        requirePayloadForFiles(payloadJson, filesJson);
+        if (Boolean.TRUE.equals(crosspost)) {
+            if (message != null && message.length() > Message.MAX_CONTENT_LENGTH) {
+                throw new IllegalArgumentException("message must be at most " + Message.MAX_CONTENT_LENGTH + " characters");
+            }
+            accessPolicy.requirePublishAccess();
+            String destinationId = DiscordSnowflake.canonicalize(channelId);
+            NewsChannel announcement = jda.getNewsChannelById(destinationId);
+            if (announcement == null) {
+                throw new IllegalArgumentException("Channel not found or is not an announcement channel");
+            }
+            String body = payloadJson != null ? payloadJson : DataObject.empty().put("content", message).toString();
+            return sendAndPublish(announcement, body, filesJson, payloadJson != null);
+        }
+        if (payloadJson != null) {
+            String targetId = DiscordSnowflake.canonicalize(channelId);
+            if (getMessageChannelById(targetId) == null) {
+                throw new IllegalArgumentException("Channel not found by channelId");
+            }
+            return messageReceipt(createMessage(targetId, payloadJson, filesJson)).toString();
         }
 
         MessageChannel channel = getMessageChannelById(channelId);
@@ -336,18 +399,64 @@ public class MessageService {
      * @param newMessage The new content for the message.
      * @return A confirmation message with a link to the edited message.
      */
-    @Tool(name = "edit_message", description = "Edit a message from a specific channel")
+    @Tool(name = "edit_message", description = "Edit message text, apply a Discord JSON payload, "
+            + "or patch one existing embed in place. JSON payload edits return the updated message as JSON.")
     public String editMessage(@ToolParam(description = "Discord channel ID") String channelId,
                               @ToolParam(description = "Specific message ID") String messageId,
-                              @ToolParam(description = "New message content") String newMessage) {
+                              @ToolParam(description = "Replacement text", required = false) String newMessage,
+                              @ToolParam(description = "Discord Edit Message JSON body for a bot-authored message. "
+                                      + "Omit fields to keep them. "
+                                      + "Supplied arrays replace existing arrays. When supplying attachments, "
+                                      + "include retained and new IDs. Omit attachments to keep existing files and append new ones.",
+                                      required = false) String payloadJson,
+                              @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
+                                      + "and optional contentType. Requires payloadJson.",
+                                      required = false) String filesJson,
+                              @ToolParam(description = "Zero-based embed index, paired with embedPatchJson",
+                                      required = false) Integer embedIndex,
+                              @ToolParam(description = "JSON object of embed properties to replace. Omit properties "
+                                      + "to keep them. Null removes a property. Provide complete objects or arrays "
+                                      + "for replaced properties.",
+                                      required = false) String embedPatchJson) {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
         }
         if (messageId == null || messageId.isEmpty()) {
             throw new IllegalArgumentException("messageId cannot be null");
         }
-        if (newMessage == null || newMessage.isEmpty()) {
-            throw new IllegalArgumentException("newMessage cannot be null");
+        payloadJson = omitBlank(payloadJson);
+        if (payloadJson != null || embedIndex != null) {
+            newMessage = omitBlank(newMessage);
+        }
+        if (embedIndex == null) {
+            embedPatchJson = omitBlank(embedPatchJson);
+        }
+        filesJson = omitBlank(filesJson);
+        if ((embedIndex == null) != (embedPatchJson == null)) {
+            throw new IllegalArgumentException("Provide embedIndex and embedPatchJson together");
+        }
+        int modes = (newMessage == null ? 0 : 1) + (payloadJson == null ? 0 : 1) + (embedIndex == null ? 0 : 1);
+        if (modes != 1 || (newMessage != null && newMessage.isEmpty())) {
+            throw new IllegalArgumentException("Provide exactly one of nonempty newMessage, payloadJson, or an embed patch");
+        }
+        requirePayloadForFiles(payloadJson, filesJson);
+        if (payloadJson != null) {
+            MessagePayload.Edit request = MessagePayload.prepareEdit(payloadJson, filesJson);
+            String targetId = DiscordSnowflake.canonicalize(channelId);
+            MessageChannel channel = getMessageChannelById(targetId);
+            if (channel == null) {
+                throw new IllegalArgumentException("Channel not found by channelId");
+            }
+            String targetMessageId = DiscordSnowflake.canonicalize(messageId);
+            Message original = channel.retrieveMessageById(targetMessageId).complete();
+            requireBotAuthor(original);
+            RequestBody body = request.body(original.getAttachments().stream().map(Message.Attachment::getId).toList());
+            DataObject edited = messageAction(Route.Messages.EDIT_MESSAGE.compile(targetId, targetMessageId), body)
+                    .complete();
+            return messageReceipt(edited).toString();
+        }
+        if (embedIndex != null) {
+            return editMessageEmbed(channelId, messageId, embedIndex, embedPatchJson);
         }
 
         MessageChannel channel = getMessageChannelById(channelId);
@@ -360,6 +469,203 @@ public class MessageService {
         }
         Message editedMessage = messageById.editMessage(newMessage).complete();
         return "Message edited successfully. Message link: " + editedMessage.getJumpUrl();
+    }
+
+    private String editMessageEmbed(String channelId, String messageId, int embedIndex, String embedPatchJson) {
+        Map<String, Object> patch = MessagePayload.parseObject(embedPatchJson, "embedPatchJson", 16_384);
+        if (patch.isEmpty()) {
+            throw new IllegalArgumentException("Provide at least one embed property to edit");
+        }
+        patch.forEach(MessageService::validateEmbedProperty);
+
+        MessageChannel channel = getMessageChannelById(channelId);
+        if (channel == null) {
+            throw new IllegalArgumentException("Channel not found by channelId");
+        }
+        Message message = channel.retrieveMessageById(messageId).complete();
+        requireBotAuthor(message);
+        List<MessageEmbed> embeds = new ArrayList<>(message.getEmbeds());
+        if (embedIndex < 0 || embedIndex >= embeds.size()) {
+            throw new IllegalArgumentException("Embed index is outside the message's embed list");
+        }
+        if (embeds.stream().anyMatch(embed -> embed.getType() != EmbedType.RICH)) {
+            throw new IllegalArgumentException("Messages containing link previews or other non-rich embeds "
+                    + "cannot be edited without risking those embeds");
+        }
+
+        DataObject data = DataObject.fromJson(embeds.get(embedIndex).toData().toString());
+        patch.forEach((key, value) -> {
+            if (value == null) {
+                data.remove(key);
+            } else {
+                data.put(key, value);
+            }
+        });
+        if (data.isNull("title") && !data.isNull("url")) {
+            throw new IllegalArgumentException("An embed URL requires a title. Clear url together with title.");
+        }
+        EmbedBuilder updated = EmbedBuilder.fromData(data);
+        if (updated.isEmpty()) {
+            throw new IllegalArgumentException("embedPatchJson would leave an empty embed");
+        }
+        int combinedLength = embeds.stream().mapToInt(MessageEmbed::getLength).sum()
+                - embeds.get(embedIndex).getLength() + updated.length();
+        if (combinedLength > MessageEmbed.EMBED_MAX_LENGTH_BOT) {
+            throw new IllegalArgumentException("The combined embed text exceeds Discord's 6000-character limit");
+        }
+        embeds.set(embedIndex, updated.build());
+        if (embeds.stream().map(MessageEmbed::getUrl).filter(url -> url != null).distinct().count()
+                != embeds.stream().filter(embed -> embed.getUrl() != null).count()) {
+            throw new IllegalArgumentException("Discord deduplicates embeds with the same URL");
+        }
+        Message edited = message.editMessageEmbeds(embeds).complete();
+        return "Embed " + embedIndex + " edited. Message link: " + edited.getJumpUrl();
+    }
+
+    private void requireBotAuthor(Message message) {
+        if (message == null) {
+            throw new IllegalArgumentException("Message not found by messageId");
+        }
+        if (message.isWebhookMessage() || message.getAuthor().getIdLong() != jda.getSelfUser().getIdLong()) {
+            throw new IllegalArgumentException("Only messages authored by this bot can be edited");
+        }
+    }
+
+    private static void validateEmbedProperty(String key, Object value) {
+        boolean valid = switch (key) {
+            case "title", "description", "url" -> value == null || value instanceof String;
+            case "timestamp" -> value == null || value instanceof String timestamp && isEmbedTimestamp(timestamp);
+            case "color" -> value == null || value instanceof Integer rgb && rgb >= 0 && rgb <= 0xFFFFFF;
+            case "author" -> value == null || isEmbedObject(value, Set.of("name"), Set.of("url", "icon_url"));
+            case "footer" -> value == null || isEmbedObject(value, Set.of("text"), Set.of("icon_url"));
+            case "image", "thumbnail" -> value == null || isEmbedObject(value, Set.of("url"), Set.of());
+            case "fields" -> value == null || value instanceof List<?> fields
+                    && fields.size() <= MessageEmbed.MAX_FIELD_AMOUNT
+                    && fields.stream().allMatch(field -> isEmbedObject(field, Set.of("name", "value"), Set.of("inline")));
+            default -> false;
+        };
+        if (!valid) {
+            throw new IllegalArgumentException("Invalid or unsupported embed property: " + key);
+        }
+    }
+
+    private static boolean isEmbedTimestamp(String timestamp) {
+        try {
+            OffsetDateTime.parse(timestamp);
+            return true;
+        } catch (DateTimeParseException error) {
+            return false;
+        }
+    }
+
+    private static boolean isEmbedObject(Object value, Set<String> required, Set<String> optional) {
+        return value instanceof Map<?, ?> object && object.keySet().containsAll(required)
+                && object.entrySet().stream().allMatch(entry -> {
+                    Object key = entry.getKey();
+                    if (!required.contains(key) && !optional.contains(key)) {
+                        return false;
+                    }
+                    return "inline".equals(key) ? entry.getValue() instanceof Boolean
+                            : entry.getValue() instanceof String;
+                });
+    }
+
+    private static String omitBlank(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private static void requirePayloadForFiles(String payloadJson, String filesJson) {
+        if (filesJson != null && payloadJson == null) {
+            throw new IllegalArgumentException("filesJson requires payloadJson");
+        }
+    }
+
+    private DataObject createMessage(String channelId, String payloadJson, String filesJson) {
+        Map<String, Object> payload = MessagePayload.parseObject(payloadJson, "payloadJson",
+                McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS);
+        if (payload.get("message_reference") instanceof Map<?, ?> reference) {
+            validateSendReference(reference);
+        }
+        DataObject created = messageAction(Route.Messages.SEND_MESSAGE.compile(channelId),
+                MessagePayload.create(payload, filesJson)).complete();
+        // An enforced nonce can return a previously created message.
+        if (!channelId.equals(created.getString("channel_id"))) {
+            throw new IllegalStateException("Discord returned a message in a different channel");
+        }
+        return created;
+    }
+
+    private void validateSendReference(Map<?, ?> reference) {
+        Object type = reference.get("type");
+        if (type != null && !"0".equals(type.toString())) {
+            if (!"1".equals(type.toString())) {
+                throw new IllegalArgumentException("message_reference type must be 0 (reply) or 1 (forward)");
+            }
+            if (!jda.getGatewayIntents().contains(GatewayIntent.MESSAGE_CONTENT)) {
+                throw new IllegalArgumentException("Forwarding requires DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true");
+            }
+            accessPolicy.requireForwardAccess();
+        }
+        if (reference.get("channel_id") != null) {
+            String sourceId = DiscordSnowflake.canonicalize(reference.get("channel_id").toString());
+            if (getMessageChannelById(sourceId) == null) {
+                throw new IllegalArgumentException("The message reference must target a guild message channel");
+            }
+        }
+    }
+
+    private RestAction<DataObject> messageAction(Route.CompiledRoute route, RequestBody body) {
+        // Use JDA's rate limiter for Discord payload fields and responses the pinned JDA version cannot model.
+        return new RestActionImpl<>(jda, route, body, (response, request) -> response.getObject());
+    }
+
+    private DataObject messageReceipt(DataObject message) {
+        DataObject receipt = DataObject.empty();
+        MESSAGE_RECEIPT_FIELDS.forEach(field -> message.opt(field).ifPresent(value -> receipt.put(field, value)));
+        if (!message.isNull("author")
+                && jda.getSelfUser().getId().equals(message.getObject("author").getString("id", ""))) {
+            OWN_MESSAGE_FIELDS.forEach(field -> message.opt(field).ifPresent(value -> receipt.put(field, value)));
+        }
+        return receipt;
+    }
+
+    private String sendAndPublish(NewsChannel announcement, String payloadJson, String filesJson, boolean fullMessage) {
+        String channelId = announcement.getId();
+        String guildId = announcement.getGuild().getId();
+        DataObject created = createMessage(channelId, payloadJson, filesJson);
+        String messageId = created.getString("id");
+        DataObject publication = DataObject.empty();
+        DataObject latest = created;
+        try {
+            if ((created.getLong("flags", 0) & Message.MessageFlag.CROSSPOSTED.getValue()) == 0) {
+                latest = messageAction(Route.Messages.CROSSPOST_MESSAGE.compile(channelId, messageId), null)
+                        .complete(false);
+            }
+            publication.put("status", "published");
+        } catch (RateLimitedException error) {
+            publication.put("status", "failed").put("error", "Discord is rate-limiting publication")
+                    .put("retryAfterMillis", error.getRetryAfter());
+        } catch (ErrorResponseException error) {
+            if (error.getErrorResponse() == ErrorResponse.ALREADY_CROSSPOSTED) {
+                latest.put("flags", latest.getLong("flags", 0) | Message.MessageFlag.CROSSPOSTED.getValue());
+                publication.put("status", "published");
+            } else {
+                int status = error.getResponse() == null ? 0 : error.getResponse().code;
+                publication.put("status", status >= 400 && status < 500 && status != 408 ? "failed" : "unknown")
+                        .put("error", status > 0 ? "Discord returned HTTP " + status + " during publication"
+                                : "Discord publication could not be confirmed");
+            }
+        } catch (RuntimeException error) {
+            publication.put("status", "unknown").put("error", "Discord publication could not be confirmed");
+        }
+        DataObject result = DataObject.empty().put("messageId", messageId).put("channelId", channelId)
+                .put("jumpUrl", "https://discord.com/channels/" + guildId + "/" + channelId + "/" + messageId)
+                .put("content", created.getString("content", "")).put("flags", latest.getLong("flags", 0))
+                .put("publication", publication);
+        if (fullMessage) {
+            result.put("message", messageReceipt(latest));
+        }
+        return result.toString();
     }
 
     /**

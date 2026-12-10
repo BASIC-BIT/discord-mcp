@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.configs.McpAccessPolicy;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,7 +35,7 @@ class DiscordLiveIntegrationTest {
                 "DISCORD_GUILD_ID must identify a guild visible to the bot");
 
         userService = new UserService(jda);
-        messageService = new MessageService(jda);
+        messageService = new MessageService(jda, new McpAccessPolicy(jda, new ObjectMapper(), "", "", ""));
     }
 
     @AfterAll

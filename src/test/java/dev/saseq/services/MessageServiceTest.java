@@ -1,7 +1,11 @@
 package dev.saseq.services;
 
+import dev.saseq.configs.McpAccessPolicy;
+import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.entities.EmbedType;
 import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.MessageHistory;
 import net.dv8tion.jda.api.entities.SelfUser;
 import net.dv8tion.jda.api.entities.User;
@@ -9,17 +13,28 @@ import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.concrete.NewsChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.requests.ErrorResponse;
+import net.dv8tion.jda.api.requests.Response;
 import net.dv8tion.jda.api.requests.RestAction;
+import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.requests.restaction.MessageCreateAction;
+import net.dv8tion.jda.api.requests.restaction.MessageEditAction;
 import net.dv8tion.jda.api.utils.FileUpload;
+import net.dv8tion.jda.api.utils.data.DataObject;
+import net.dv8tion.jda.internal.requests.RestActionImpl;
+import okhttp3.Protocol;
+import okhttp3.Request;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -28,8 +43,10 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,10 +54,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MessageServiceTest {
@@ -55,7 +75,7 @@ class MessageServiceTest {
     @BeforeEach
     void setUp() {
         jda = mock(JDA.class);
-        messageService = new MessageService(jda);
+        messageService = new MessageService(jda, mock(McpAccessPolicy.class));
     }
 
     @Test
@@ -705,6 +725,271 @@ class MessageServiceTest {
                 .hasMessage("messageId cannot be null");
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.NullAndEmptySource
+    @SuppressWarnings("unchecked")
+    void textSendAndEditKeepTheirOriginalResponses(String unused) {
+        TextChannel channel = stubChannel();
+        Message message = mock(Message.class);
+        MessageCreateAction send = mock(MessageCreateAction.class);
+        when(channel.sendMessage("hello")).thenReturn(send);
+        when(send.complete()).thenReturn(message);
+        when(message.getJumpUrl()).thenReturn(JUMP_URL);
+        assertThat(messageService.sendMessage(CHANNEL_ID, "hello", unused, unused, null))
+                .isEqualTo("Message sent successfully. Message link: " + JUMP_URL);
+
+        RestAction<Message> retrieve = mock(RestAction.class);
+        when(channel.retrieveMessageById(MESSAGE_ID)).thenReturn(retrieve);
+        when(retrieve.complete()).thenReturn(message);
+        MessageEditAction edit = mock(MessageEditAction.class);
+        when(message.editMessage("updated")).thenReturn(edit);
+        when(edit.complete()).thenReturn(message);
+        assertThat(messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "updated", unused, unused, null, unused))
+                .isEqualTo("Message edited successfully. Message link: " + JUMP_URL);
+    }
+
+    @Test
+    void rejectsConflictingArgumentsBeforeContactingDiscord() {
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", "{}", null, null))
+                .hasMessageContaining("exactly one");
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, "text", null, "[]", null))
+                .hasMessage("filesJson requires payloadJson");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, null))
+                .hasMessageContaining("together");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "text", "{}", null, null, null))
+                .hasMessageContaining("exactly one");
+        verifyNoInteractions(jda);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{"})
+    void rejectsBlankOrMalformedEditPayloadBeforeContactingDiscord(String payload) {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, payload, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("payloadJson");
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void combinedSendChecksBroadcastAccessBeforeLookingUpTheChannel() {
+        McpAccessPolicy policy = mock(McpAccessPolicy.class);
+        doThrow(new SecurityException("Publication denied")).when(policy).requirePublishAccess();
+        var service = new MessageService(jda, policy);
+        assertThatThrownBy(() -> service.sendMessage(CHANNEL_ID, "text", null, null, true))
+                .isInstanceOf(SecurityException.class);
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void oversizedTextCrosspostNamesTheMessageArgumentBeforeContactingDiscord() {
+        String text = "a".repeat(Message.MAX_CONTENT_LENGTH + 1);
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, text, null, null, true))
+                .hasMessageContaining("message must be at most");
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void richMessagesRequireTheSameGuildMessageChannelAsText() {
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, "{}", null, null))
+                .hasMessage("Channel not found by channelId");
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null,
+                "{\"content\":\"qa\"}", null, null, null))
+                .hasMessage("Channel not found by channelId");
+    }
+
+    @Test
+    void richSendRequiresExplicitReferencesToUseGuildMessageChannels() {
+        stubChannel();
+        when(jda.getGatewayIntents()).thenReturn(EnumSet.of(GatewayIntent.MESSAGE_CONTENT));
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, """
+                {"message_reference":{"type":1,"channel_id":"111111111111111111","message_id":"456789012345678901"}}
+                """, null, null)).hasMessage("The message reference must target a guild message channel");
+    }
+
+    @Test
+    void forwardingRequiresMessageContentEvenWithRichMessagesEnabled() {
+        stubChannel();
+        when(jda.getGatewayIntents()).thenReturn(EnumSet.noneOf(GatewayIntent.class));
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, """
+                {"message_reference":{"type":1,"channel_id":"345678901234567890","message_id":"456789012345678901"}}
+                """, null, null)).hasMessage("Forwarding requires DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true");
+    }
+
+    @Test
+    void forwardingChecksReadAccessEvenWhenMessageContentIsEnabled() {
+        stubChannel();
+        when(jda.getGatewayIntents()).thenReturn(EnumSet.of(GatewayIntent.MESSAGE_CONTENT));
+        McpAccessPolicy policy = mock(McpAccessPolicy.class);
+        doThrow(new SecurityException("Forwarding denied")).when(policy).requireForwardAccess();
+        var service = new MessageService(jda, policy);
+        assertThatThrownBy(() -> service.sendMessage(CHANNEL_ID, null, """
+                {"message_reference":{"type":1,"channel_id":"345678901234567890","message_id":"456789012345678901"}}
+                """, null, null)).isInstanceOf(SecurityException.class);
+        verify(policy).requireForwardAccess();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2", "true", "\"01\""})
+    void rejectsUnsupportedMessageReferenceTypes(String type) {
+        stubChannel();
+        String payload = """
+                {"message_reference":{"type":%s,"message_id":"456789012345678901"}}
+                """.formatted(type);
+        assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null, payload, null, null))
+                .hasMessage("message_reference type must be 0 (reply) or 1 (forward)");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    void richEditsRequireBotAuthorshipAndOmitReferencedMessageBodies(boolean ownMessage) {
+        TextChannel channel = stubChannel();
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        when(bot.getId()).thenReturn("111");
+        when(bot.getIdLong()).thenReturn(111L);
+        User author = mock(User.class);
+        when(author.getIdLong()).thenReturn(ownMessage ? 111L : 222L);
+        Message original = mock(Message.class);
+        when(original.getAuthor()).thenReturn(author);
+        RestAction<Message> retrieve = mock(RestAction.class);
+        when(channel.retrieveMessageById(MESSAGE_ID)).thenReturn(retrieve);
+        when(retrieve.complete()).thenReturn(original);
+        DataObject discordMessage = DataObject.fromJson("""
+                {"id":"456789012345678901","channel_id":"345678901234567890","flags":4,
+                 "author":{"id":"%s"},"content":"top-level text","embeds":[{"title":"Agenda"}],
+                 "referenced_message":{"content":"unrelated reply"},
+                 "message_snapshots":[{"message":{"content":"unrelated forward"}}]}
+                """.formatted(ownMessage ? "111" : "222"));
+        try (var actions = mockConstruction(RestActionImpl.class,
+                (action, call) -> when(action.complete()).thenReturn(discordMessage))) {
+            if (!ownMessage) {
+                assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{\"flags\":4}",
+                        null, null, null)).hasMessage("Only messages authored by this bot can be edited");
+                assertThat(actions.constructed()).isEmpty();
+                return;
+            }
+            String receipt = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{\"flags\":4}",
+                    null, null, null);
+            assertThat(receipt).doesNotContain("referenced_message", "message_snapshots", "unrelated");
+            DataObject result = DataObject.fromJson(receipt);
+            assertThat(result.getString("id")).isEqualTo(MESSAGE_ID);
+            assertThat(result.getInt("flags")).isEqualTo(4);
+            assertThat(result.getString("content")).isEqualTo("top-level text");
+            assertThat(result.getArray("embeds").length()).isEqualTo(1);
+            assertThat(actions.constructed()).hasSize(1);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    void richSendReturnsOnlyTheRequestedChannelReceipt(boolean matchingChannel) {
+        stubChannel();
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        when(bot.getId()).thenReturn("111");
+        DataObject sent = DataObject.fromJson("""
+                {"id":"456789012345678901","channel_id":"%s","author":{"id":"111"},"content":"agenda"}
+                """.formatted(matchingChannel ? CHANNEL_ID : "111111111111111111"));
+        try (var actions = mockConstruction(RestActionImpl.class,
+                (action, call) -> when(action.complete()).thenReturn(sent))) {
+            if (matchingChannel) {
+                String receipt = messageService.sendMessage(CHANNEL_ID, null, "{\"content\":\"agenda\"}", null, null);
+                assertThat(DataObject.fromJson(receipt).getString("content")).isEqualTo("agenda");
+            } else {
+                assertThatThrownBy(() -> messageService.sendMessage(CHANNEL_ID, null,
+                        "{\"content\":\"agenda\",\"nonce\":\"1\",\"enforce_nonce\":true}", null, null))
+                        .hasMessage("Discord returned a message in a different channel");
+            }
+            assertThat(actions.constructed()).hasSize(1);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "success, published, 1, false",
+            "success, published, 1, true",
+            "rate limit, failed, 0, false",
+            "transport error, unknown, 0, false",
+            "already published, published, 1, false",
+            "permission denied, failed, 0, false",
+            "server error, unknown, 0, false"
+    })
+    @SuppressWarnings("unchecked")
+    void combinedSendReturnsTheCreatedMessageEvenWhenCrosspostDoesNotComplete(
+            String publicationOutcome, String status, int flags, boolean usePayload) {
+        NewsChannel channel = mock(NewsChannel.class);
+        Guild guild = mock(Guild.class);
+        when(jda.getNewsChannelById(CHANNEL_ID)).thenReturn(channel);
+        when(channel.getId()).thenReturn(CHANNEL_ID);
+        when(channel.getGuild()).thenReturn(guild);
+        when(guild.getId()).thenReturn("1");
+
+        DataObject created = DataObject.empty().put("id", MESSAGE_ID).put("channel_id", CHANNEL_ID)
+                .put("content", "Discord's stored text").put("flags", 0);
+        if (usePayload) {
+            SelfUser bot = mock(SelfUser.class);
+            when(jda.getSelfUser()).thenReturn(bot);
+            when(bot.getId()).thenReturn("111");
+            created.put("author", DataObject.empty().put("id", "111"));
+        }
+        DataObject published = DataObject.fromJson(created.toString()).put("flags", 1);
+        try (var actions = mockConstruction(RestActionImpl.class, (action, call) -> {
+            Route.CompiledRoute route = (Route.CompiledRoute) call.arguments().get(1);
+            if (call.getCount() == 1) {
+                assertThat(route.getCompiledRoute()).isEqualTo("channels/" + CHANNEL_ID + "/messages");
+                when(action.complete()).thenReturn(created);
+            } else {
+                assertThat(route.getCompiledRoute()).isEqualTo("channels/" + CHANNEL_ID + "/messages/"
+                        + MESSAGE_ID + "/crosspost");
+                Exception failure = switch (publicationOutcome) {
+                    case "rate limit" -> new RateLimitedException("crosspost", 2500);
+                    case "transport error" -> new IllegalStateException("Discord connection lost");
+                    case "already published" -> crosspostError(400, ErrorResponse.ALREADY_CROSSPOSTED);
+                    case "permission denied" -> crosspostError(403, ErrorResponse.MISSING_PERMISSIONS);
+                    case "server error" -> crosspostError(500, ErrorResponse.SERVER_ERROR);
+                    default -> null;
+                };
+                if (failure == null) {
+                    when(action.complete(false)).thenReturn(published);
+                } else {
+                    when(action.complete(false)).thenThrow(failure);
+                }
+            }
+        })) {
+            String text = usePayload ? "" : "text";
+            String payload = usePayload ? "{\"content\":\"text\"}" : null;
+            DataObject result = DataObject.fromJson(messageService.sendMessage(CHANNEL_ID, text, payload, null, true));
+            assertThat(result.getString("messageId")).isEqualTo(MESSAGE_ID);
+            assertThat(result.getString("channelId")).isEqualTo(CHANNEL_ID);
+            assertThat(result.getString("jumpUrl")).isEqualTo(JUMP_URL);
+            assertThat(result.getString("content")).isEqualTo("Discord's stored text");
+            assertThat(result.getInt("flags")).isEqualTo(flags);
+            assertThat(result.getObject("publication").getString("status")).isEqualTo(status);
+            if (usePayload) {
+                DataObject receipt = result.getObject("message");
+                assertThat(receipt.getString("id")).isEqualTo(MESSAGE_ID);
+                assertThat(receipt.getString("content")).isEqualTo("Discord's stored text");
+                assertThat(receipt.getInt("flags")).isEqualTo(flags);
+            }
+            if (publicationOutcome.equals("rate limit")) {
+                assertThat(result.getObject("publication").getLong("retryAfterMillis")).isEqualTo(2500L);
+            }
+            assertThat(actions.constructed()).hasSize(2);
+            verify(channel, never()).retrieveMessageById(any(String.class));
+        }
+    }
+
+    private static ErrorResponseException crosspostError(int status, ErrorResponse discordError) {
+        var rawResponse = new okhttp3.Response.Builder()
+                .request(new Request.Builder().url("https://discord.com").build())
+                .protocol(Protocol.HTTP_1_1).code(status).message("Crosspost test").build();
+        var error = mock(ErrorResponseException.class);
+        when(error.getResponse()).thenReturn(new Response(rawResponse, 0, Set.of()));
+        when(error.getErrorResponse()).thenReturn(discordError);
+        return error;
+    }
+
     @Test
     void publishMessageRefusesChannelsThatAreNotAnnouncementChannels() {
         // A text channel with this ID exists, but no announcement channel does.
@@ -775,6 +1060,162 @@ class MessageServiceTest {
         when(message.getFlags()).thenReturn(flags);
         when(message.getJumpUrl()).thenReturn(JUMP_URL);
         return stubAnnouncement(message);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void editsOnlyTheSelectedEmbedAndKeepsUnspecifiedProperties() {
+        MessageEmbed first = new EmbedBuilder().setTitle("First").build();
+        MessageEmbed second = new EmbedBuilder().setTitle("Old", "https://example.com/agenda")
+                .setDescription("Old description").setFooter("Keep this").build();
+        SelfUser bot = mock(SelfUser.class);
+        when(bot.getIdLong()).thenReturn(123L);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        when(message.getEmbeds()).thenReturn(List.of(first, second));
+        MessageEditAction edit = mock(MessageEditAction.class);
+        when(message.editMessageEmbeds(any(List.class))).thenReturn(edit);
+        when(edit.complete()).thenReturn(message);
+        when(message.getJumpUrl()).thenReturn(JUMP_URL);
+
+        String result = messageService.editMessage(CHANNEL_ID, MESSAGE_ID, "", null, null, 1, """
+                {"title":"New","description":null,"color":1193046,
+                 "author":{"name":"Staff","url":"https://example.com"},
+                 "footer":{"text":"Keep this"},
+                 "image":{"url":"https://example.com/agenda.png"},
+                 "fields":[{"name":"Time","value":"Tomorrow","inline":true}]}
+                """);
+
+        ArgumentCaptor<List<MessageEmbed>> replacement = ArgumentCaptor.forClass(List.class);
+        verify(message).editMessageEmbeds(replacement.capture());
+        verify(message, never()).editMessage(any(CharSequence.class));
+        assertThat(replacement.getValue()).hasSize(2);
+        assertThat(replacement.getValue().get(0)).isSameAs(first);
+        MessageEmbed edited = replacement.getValue().get(1);
+        assertThat(edited.getTitle()).isEqualTo("New");
+        assertThat(edited.getDescription()).isNull();
+        assertThat(edited.getUrl()).isEqualTo("https://example.com/agenda");
+        assertThat(edited.getFooter()).isEqualTo(second.getFooter());
+        assertThat(edited.getColorRaw()).isEqualTo(1193046);
+        assertThat(edited.getAuthor().getName()).isEqualTo("Staff");
+        assertThat(edited.getImage().getUrl()).isEqualTo("https://example.com/agenda.png");
+        assertThat(edited.getFields()).singleElement().satisfies(field -> {
+            assertThat(field.getName()).isEqualTo("Time");
+            assertThat(field.getValue()).isEqualTo("Tomorrow");
+        });
+        assertThat(result).contains(JUMP_URL);
+    }
+
+    @Test
+    void refusesToEditAnEmbedAuthoredByAnotherUser() {
+        SelfUser bot = mock(SelfUser.class);
+        when(bot.getIdLong()).thenReturn(123L);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        User author = mock(User.class);
+        when(author.getIdLong()).thenReturn(456L);
+        when(message.getAuthor()).thenReturn(author);
+
+        assertThatThrownBy(() -> messageService.editMessage(
+                CHANNEL_ID, MESSAGE_ID, null, null, null, 0, "{\"title\":\"New\"}"))
+                .hasMessage("Only messages authored by this bot can be edited");
+        verify(message, never()).editMessageEmbeds(any(List.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "index, Embed index is outside",
+            "type, non-rich embeds",
+            "length, combined embed text",
+            "url, same URL"
+    })
+    void preventsAnEmbedPatchFromChangingOrDroppingSiblings(String refusal, String expected) {
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        MessageEmbed target = new EmbedBuilder().setTitle("Old", "https://example.com/agenda").build();
+        MessageEmbed sibling = mock(MessageEmbed.class);
+        when(sibling.getType()).thenReturn(refusal.equals("type") ? EmbedType.VIDEO : EmbedType.RICH);
+        if (refusal.equals("length")) {
+            when(sibling.getLength()).thenReturn(6000);
+        }
+        if (refusal.equals("url")) {
+            when(sibling.getUrl()).thenReturn(target.getUrl());
+        }
+        when(message.getEmbeds()).thenReturn(List.of(target, sibling));
+
+        int index = refusal.equals("index") ? 2 : 0;
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID,
+                null, null, null, index, "{\"title\":\"New\"}")).hasMessageContaining(expected);
+        verify(message, never()).editMessageEmbeds(any(List.class));
+    }
+
+    @Test
+    void malformedEmbedPatchNamesItsArgument() {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, ""))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("embedPatchJson");
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void invalidEmbedTimestampNamesTheFieldBeforeAnyDiscordCall() {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"timestamp\":\"tomorrow\"}")).hasMessage("Invalid or unsupported embed property: timestamp");
+        verifyNoInteractions(jda);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            color | {"color":16777216}
+            author | {"author":{"url":"https://example.com"}}
+            footer | {"footer":{"text":"Footer","unknown":"value"}}
+            image | {"image":{"url":3}}
+            fields | {"fields":[{"name":"Time","value":"Now","inline":"yes"}]}
+            """)
+    void invalidEmbedPropertiesNameTheFieldBeforeAnyDiscordCall(String field, String patch) {
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0, patch))
+                .hasMessage("Invalid or unsupported embed property: " + field);
+        verifyNoInteractions(jda);
+    }
+
+    @Test
+    void embedPatchRejectsEmptyEmbedsAndDiscordFieldLimits() {
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        when(message.getEmbeds()).thenReturn(List.of(new EmbedBuilder().setTitle("Only property").build()));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"title\":null}")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("embedPatchJson would leave an empty embed");
+        String fields = String.join(",", Collections.nCopies(MessageEmbed.MAX_FIELD_AMOUNT + 1,
+                "{\"name\":\"Time\",\"value\":\"Now\"}"));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"fields\":[" + fields + "]}")).hasMessage("Invalid or unsupported embed property: fields");
+        String longField = "{\"name\":\"Time\",\"value\":\"" + "a".repeat(MessageEmbed.VALUE_MAX_LENGTH) + "\"}";
+        String longFields = String.join(",", Collections.nCopies(6, longField));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"fields\":[" + longFields + "]}")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The combined embed text exceeds Discord's 6000-character limit");
+        verify(message, never()).editMessageEmbeds(any(List.class));
+    }
+
+    @Test
+    void patchCannotSilentlyRemoveAnEmbedUrlWithItsTitle() {
+        SelfUser bot = mock(SelfUser.class);
+        when(jda.getSelfUser()).thenReturn(bot);
+        Message message = stubAnnouncement(mock(Message.class));
+        when(message.getAuthor()).thenReturn(bot);
+        MessageEmbed embed = new EmbedBuilder().setTitle("Agenda", "https://example.com/agenda")
+                .setDescription("Keep this").build();
+        when(message.getEmbeds()).thenReturn(List.of(embed));
+        assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, null, null, 0,
+                "{\"title\":null}")).hasMessage("An embed URL requires a title. Clear url together with title.");
+        assertThat(embed.toData().getString("title")).isEqualTo("Agenda");
+        assertThat(embed.toData().getString("url")).isEqualTo("https://example.com/agenda");
+        verify(message, never()).editMessageEmbeds(any(List.class));
     }
 
     @SuppressWarnings("unchecked")

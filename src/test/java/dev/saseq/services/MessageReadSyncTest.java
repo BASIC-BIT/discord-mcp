@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.configs.McpAccessPolicy;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.*;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
@@ -20,7 +21,7 @@ class MessageReadSyncTest {
     private final JDA jda = mock(JDA.class);
     private final TextChannel channel = mock(TextChannel.class);
     private final MessageHistory history = mock(MessageHistory.class);
-    private final MessageService service = new MessageService(jda);
+    private final MessageService service = new MessageService(jda, mock(McpAccessPolicy.class));
     private static final String CHANNEL = "345678901234567890";
     private static final String TARGET = "456789012345678901";
 

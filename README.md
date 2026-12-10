@@ -231,16 +231,17 @@ Important guild-scope behavior:
   path when enabling a create-without-revoke capability.
 - `send_file`, `download_attachment`, and `set_guild_scheduled_event_image` are also omitted
   unless explicitly allowlisted because they read from or write to the deployment host when
-  their separate root settings are enabled.
+  their separate root settings are enabled. `send_message` and `edit_message` can attach bounded
+  inline data whenever those tools are available.
 - `publish_message` is also omitted unless explicitly allowlisted, because publishing delivers
   the message to every server following the announcement channel, outside the allowed guild
-  scope, and cannot be undone.
+  scope, and cannot be undone. The same grant applies to `send_message` with `crosspost: true`.
 - Guild and channel IDs must be JSON strings. Every argument name and supported schema shape is
   pinned per tool. New, changed, or undeclared arguments fail closed instead of silently widening
   access.
-- Ordinary strings are limited to 16,384 characters. The reviewed payload fields
-  `send_file.fileData` and `create_emoji.image` retain the larger documented upload budget, while
-  every other argument on those tools keeps the ordinary limit.
+- Ordinary strings are limited to 16,384 characters. The reviewed upload fields on `send_file`
+  and `create_emoji` have larger budgets. `send_message` and `edit_message` receive the larger
+  payload budget for `payloadJson` and `filesJson`.
 - The channel-target classifier is conservative. A newly introduced channel-shaped argument must
   receive an explicit review before the tool can be exported.
 
@@ -281,6 +282,36 @@ false. Other values fail startup with a named error on stderr; `yes`, `on`, and 
 Upgrade note: `DISCORD_MCP_CACHE_ALL_MEMBERS` previously accepted Spring's relaxed boolean
 values. Before upgrading, replace `1`/`yes`/`on` with `true` and `0`/`no`/`off` with `false`;
 those previously accepted values now fail startup.
+
+Upgrade note: Existing `send_message` and `edit_message` allowlist entries include rich arguments
+and bounded inline attachments after upgrading, even when `send_file` is absent.
+
+`send_message` and `edit_message` accept `payloadJson` and optional `filesJson` on the same guild
+message channels as text. Payload calls return a JSON receipt with the message ID, flags, and the
+bot's own message content. Reply and forward receipts omit the source message body.
+To forward a message with `send_message`, enable `DISCORD_MCP_ENABLE_MESSAGE_CONTENT` and the
+Message Content Intent in Discord. If using a tool allowlist, include `get_message` as well.
+A forward copies the original message into the destination.
+Payloads support Discord components and creation fields such as `tts`. Interactive buttons with
+a `custom_id` require a bot interaction handler. Payload edits and embed patches require a
+message authored by this bot. Guild-scoped deployments can use standard stickers and custom stickers
+from their allowed guilds.
+
+An edit requires at least one field or upload. The payload edit receipt includes the bot-authored
+message after the write. Omitted fields are kept and supplied arrays replace their lists. Leave
+`attachments` out to append files, or supply the full list of
+retained and new attachments to replace it. Use `embedIndex` and `embedPatchJson` to change one
+embed and keep its siblings. The connector caps
+`payloadJson` at 1,048,576 characters and `filesJson` at 2,800,000 characters, including base64
+and file metadata. That leaves room for about 2 MiB of inline file data per message. The cap
+limits memory use because inline uploads are buffered. Larger uploads can use `send_file` with
+an approved local path or URL where configured.
+
+For announcement channels, `send_message` with `crosspost: true` returns the created message ID
+and a separate publication status. If publication fails or is unconfirmed, retry with
+`publish_message` using that ID. For combined send and crosspost, explicitly include
+`publish_message` in `DISCORD_MCP_ALLOWED_TOOLS`. With the allowlist unset, an unscoped server
+still exposes the standalone `publish_message` tool and hides the combined crosspost option.
 
 Exact message content is opt-in for upgrade compatibility: set
 `DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true` and enable Message Content Intent in the Discord
@@ -747,11 +778,11 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`read_private_messages`](): Read private message history from a specific user (includes author IDs, reply markers, attachment metadata, supports `count` 1-100 and optional cursor: `before` or `after` or `around`)
 
 #### Message Management
-- [`send_message`](): Send a message to a specific channel
+- [`send_message`](): Send text or a Discord message payload, optionally publishing to announcement followers
 - [`send_file`](): Send a file (attachment) to a specific channel via local path, URL, or base64, with an optional message (max 50MB, Discord-boost dependent). Local `filePath` uploads require [`DISCORD_MCP_FILE_ROOT`](#-security-notes)
 - [`get_attachment`](): Get attachment metadata (filename, size, content type, URLs) from a specific message, without downloading
 - [`download_attachment`](): Download a message's attachments to disk and return the saved paths (max 50MB each, 100MB per call). Requires [`DISCORD_MCP_DOWNLOAD_ROOT`](#-security-notes)
-- [`edit_message`](): Edit a message from a specific channel
+- [`edit_message`](): Replace message text, apply a Discord message payload, or patch one embed
 - [`publish_message`](): Publish (crosspost) a message in an announcement channel to every server that follows it. Refuses text channels and threads, reports an already-published message instead of republishing, and returns Discord's retry time on a rate limit rather than waiting
 - [`delete_message`](): Delete a message from a specific channel
 - [`read_messages`](): Read message history from a specific channel (includes author IDs, reply markers, attachment metadata, supports `count` 1-100 and optional cursor: `before` or `after` or `around`)
