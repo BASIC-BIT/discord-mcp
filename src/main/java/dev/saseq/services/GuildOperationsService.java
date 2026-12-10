@@ -36,6 +36,9 @@ public class GuildOperationsService {
     private static final String AUTOMOD_RULE = AUTOMOD + "/{rule_id}";
     private static final String STICKERS = "guilds/{guild_id}/stickers";
     private static final String STICKER = STICKERS + "/{sticker_id}";
+    private static final Map<String, Set<String>> STICKER_MEDIA_TYPES = Map.of(
+            "png", Set.of("image/png"), "apng", Set.of("image/png", "image/apng"),
+            "gif", Set.of("image/gif"), "json", Set.of("application/json", "application/lottie+json"));
     private static final int MAX_INLINE_MEDIA_BYTES = 512 * 1024;
     private static final int MAX_INLINE_MEDIA_BASE64_CHARACTERS = 4 * ((MAX_INLINE_MEDIA_BYTES + 2) / 3);
     public static final int MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS = MAX_INLINE_MEDIA_BASE64_CHARACTERS + 64;
@@ -246,7 +249,8 @@ public class GuildOperationsService {
         if (fileName == null || !fileName.matches("[A-Za-z0-9_\\-]{1,96}\\.(png|apng|gif|json)")) {
             throw new IllegalArgumentException("Use a plain sticker filename with a supported extension");
         }
-        byte[] bytes = decodeMedia(fileData, "fileData");
+        String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
+        byte[] bytes = decodeMedia(fileData, "fileData", STICKER_MEDIA_TYPES.get(extension), "fileName extension");
         var guild = jda.getGuildById(target);
         if (guild == null) {
             throw new IllegalArgumentException("Discord server not found");
@@ -265,7 +269,7 @@ public class GuildOperationsService {
         if (!"audio/mpeg".equals(mediaType) && !"audio/ogg".equals(mediaType)) {
             throw new IllegalArgumentException("mediaType must be audio/mpeg or audio/ogg");
         }
-        byte[] bytes = decodeMedia(audioData, "audioData");
+        byte[] bytes = decodeMedia(audioData, "audioData", Set.of(mediaType), "mediaType");
         DataObject body = DataObject.empty().put("name", name)
                 .put("sound", "data:" + mediaType + ";base64," + Base64.getEncoder().encodeToString(bytes));
         if (volume != null) body.put("volume", soundVolume(volume));
@@ -279,7 +283,7 @@ public class GuildOperationsService {
         return volume;
     }
 
-    private static byte[] decodeMedia(String argument, String field) {
+    private static byte[] decodeMedia(String argument, String field, Set<String> allowedTypes, String typeField) {
         String limitMessage = field + " must contain nonempty base64 data of at most 512 KiB decoded";
         if (argument == null || argument.length() > MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS) {
             throw new IllegalArgumentException(limitMessage);
@@ -289,6 +293,11 @@ public class GuildOperationsService {
             int comma = data.indexOf(',');
             if (comma < 0 || !data.substring(0, comma).matches("data:[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+;base64")) {
                 throw new IllegalArgumentException(field + " must be raw base64 or a base64 data URI");
+            }
+            String mediaType = data.substring("data:".length(), data.indexOf(';'));
+            if (!allowedTypes.contains(mediaType)) {
+                throw new IllegalArgumentException(field + " data URI media type must match " + typeField
+                        + " (" + allowedTypes + ")");
             }
             data = data.substring(comma + 1);
         }

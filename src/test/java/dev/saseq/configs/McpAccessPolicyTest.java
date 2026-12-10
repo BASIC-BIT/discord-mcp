@@ -1148,7 +1148,7 @@ class McpAccessPolicyTest {
                         "list_channel_permission_overwrites", "list_channels", "list_channels_in_category",
                         "list_default_soundboard_sounds", "list_emojis",
                         "list_forum_channels", "list_forum_posts", "list_forum_tags", "list_guild_application_commands",
-                        "list_guild_integrations", "list_guild_members", "list_guild_scheduled_event_occurrence_users",
+                        "list_guild_integrations", "list_guild_scheduled_event_occurrence_users",
                         "list_guild_scheduled_events",
                         "list_guild_soundboard_sounds", "list_guild_stickers", "list_message_reaction_users", "list_pinned_messages",
                         "list_poll_voters", "list_roles", "list_thread_members", "list_threads",

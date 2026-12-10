@@ -226,10 +226,11 @@ Important guild-scope behavior:
   Explicitly naming one of these tools in `DISCORD_MCP_ALLOWED_TOOLS` while guild scoping is enabled
   hard-fails startup.
 - `create_invite`, `list_invites`, `get_guild_vanity_invite`, `create_webhook`, and `list_webhooks`
-  require an explicit grant because they can return durable access credentials. `list_guild_audit_log`
-  also requires a grant because it returns moderation history. Scoped
+  require an explicit grant because they can return durable access credentials. Scoped
   `create_invite` also requires positive `maxAge` and `maxUses`. Keep a manual Discord revocation
   path when enabling a create-without-revoke capability.
+- `list_guild_audit_log` and `list_guild_members` require explicit grants for moderation history
+  and full roster paging.
 - `send_file`, `download_attachment`, and `set_guild_scheduled_event_image` are also omitted
   unless explicitly allowlisted because they read from or write to the deployment host when
   their separate root settings are enabled. `send_message` and `edit_message` can attach bounded

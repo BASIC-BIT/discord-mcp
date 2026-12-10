@@ -245,6 +245,10 @@ class DiscordParityToolsTest {
                     .hasMessageContaining("filename");
             assertThatThrownBy(() -> service.createGuildSoundboardSound(null, "Sound", "audio/ogg", "AAAA", 1.1))
                     .hasMessageContaining("between 0 and 1");
+            assertThatThrownBy(() -> service.createGuildSoundboardSound(null, "Sound", "audio/ogg",
+                    "data:audio/mpeg;base64,AAAA", null)).hasMessageContaining("must match mediaType");
+            assertThatThrownBy(() -> service.createGuildSticker(null, "Sticker", "", "wave",
+                    "a.png", "data:image/gif;base64,AAAA")).hasMessageContaining("must match fileName extension");
             assertThat(transport.requests).isEmpty();
         }
     }

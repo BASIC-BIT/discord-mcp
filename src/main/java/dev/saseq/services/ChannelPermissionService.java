@@ -13,6 +13,7 @@ import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.exceptions.HierarchyException;
 import net.dv8tion.jda.api.exceptions.InsufficientPermissionException;
+import net.dv8tion.jda.api.requests.ErrorResponse;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
@@ -210,7 +211,19 @@ public class ChannelPermissionService {
             @ToolParam(description = "Discord user ID") String userId) {
         Guild guild = getGuild(guildId);
         IPermissionContainer channel = getPermissionContainer(guild, channelId);
-        Member member = guild.retrieveMemberById(DiscordSnowflake.canonicalize(userId)).complete();
+        String target = DiscordSnowflake.canonicalize(userId);
+        Member member;
+        try {
+            member = guild.retrieveMemberById(target).complete();
+        } catch (ErrorResponseException failure) {
+            if (failure.getErrorResponse() == ErrorResponse.UNKNOWN_MEMBER) {
+                throw new IllegalArgumentException("User not found in this server by userId", failure);
+            }
+            throw failure;
+        }
+        if (member == null) {
+            throw new IllegalArgumentException("User not found in this server by userId");
+        }
         return describePermissions("Member", member.getId(), channel, member);
     }
 

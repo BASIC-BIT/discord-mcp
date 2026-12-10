@@ -65,7 +65,7 @@ public final class McpAccessPolicy {
                     + "(archived threads and forum posts may be absent from the channel cache)";
     private static final Set<String> EXPLICIT_ONLY_WHEN_GUILD_SCOPED = Set.of(
             "create_invite", "list_invites", "create_webhook", "list_webhooks",
-            "get_guild_vanity_invite", "list_guild_audit_log",
+            "get_guild_vanity_invite", "list_guild_audit_log", "list_guild_members",
             "send_file", "download_attachment", "set_guild_scheduled_event_image",
             "pin_message",
             "unpin_message",
@@ -557,6 +557,8 @@ public final class McpAccessPolicy {
                             ? ", which can return a durable access credential"
                             : "list_guild_audit_log".equals(toolName)
                             ? ", which returns moderation history"
+                            : "list_guild_members".equals(toolName)
+                            ? ", which can page through the server member roster"
                             : ""));
         }
         SchemaProperties schema;
