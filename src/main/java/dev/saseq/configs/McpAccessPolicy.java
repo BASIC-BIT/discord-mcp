@@ -21,6 +21,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -354,6 +355,8 @@ public final class McpAccessPolicy {
                 .toArray(ToolCallback[]::new);
 
         if (allowedGuilds.isEmpty()) {
+            reportInlineUploadAccess(Arrays.stream(selected)
+                    .map(callback -> callback.getToolDefinition().name()).toList());
             return ToolCallbackProvider.from(Arrays.stream(selected)
                     .map(callback -> {
                         ToolDefinition definition = callback.getToolDefinition();
@@ -361,7 +364,7 @@ public final class McpAccessPolicy {
                         if (!hidesCrosspost(name)) {
                             return callback;
                         }
-                        ToolCallback restricted = new PolicyToolCallback(callback, Set.of());
+                        ToolCallback restricted = new PolicyToolCallback(callback, schemaProperties(definition).names());
                         return restricted.getToolDefinition() == definition ? callback : restricted;
                     }).toArray(ToolCallback[]::new));
         }
@@ -389,11 +392,15 @@ public final class McpAccessPolicy {
                 .sorted()
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         System.err.println("Discord guild scope exported tools: " + exported);
+        reportInlineUploadAccess(exported);
+        return ToolCallbackProvider.from(scoped);
+    }
+
+    private static void reportInlineUploadAccess(Collection<String> exported) {
         if (!exported.contains("send_file") && (exported.contains("send_message") || exported.contains("edit_message"))) {
             System.err.println("Discord message tools include bounded inline uploads. "
                     + "Uploads from host paths or URLs require send_file.");
         }
-        return ToolCallbackProvider.from(scoped);
     }
 
     private ToolCallback scopeIfResolvable(ToolCallback delegate, Set<String> omitted) {

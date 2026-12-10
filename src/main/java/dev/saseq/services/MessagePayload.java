@@ -49,8 +49,13 @@ final class MessagePayload {
     }
 
     static RequestBody edit(String payloadJson, String filesJson) {
-        return build(parseObject(payloadJson, "payloadJson", McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS),
-                filesJson, EDIT_FIELDS);
+        Map<String, Object> payload = parseObject(payloadJson, "payloadJson",
+                McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS);
+        RequestBody body = build(payload, filesJson, EDIT_FIELDS);
+        if (payload.isEmpty() && !(body instanceof MultipartBody)) {
+            throw new IllegalArgumentException("Provide at least one payloadJson field or file to edit");
+        }
+        return body;
     }
 
     private static RequestBody build(Map<String, Object> payload, String filesJson, Set<String> fields) {

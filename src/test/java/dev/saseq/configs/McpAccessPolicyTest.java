@@ -1005,6 +1005,22 @@ class McpAccessPolicyTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", ALLOWED_GUILD})
+    void startupExplainsInlineUploadsWhenSendFileIsUnavailable(String guilds) {
+        ToolCallback send = callback("send_message",
+                schema("channelId", "message", "payloadJson", "filesJson"), new AtomicReference<>());
+        PrintStream original = System.err;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try {
+            System.setErr(new PrintStream(output, true, StandardCharsets.UTF_8));
+            policy(mock(JDA.class), guilds, "send_message", "").apply(ToolCallbackProvider.from(send));
+        } finally {
+            System.setErr(original);
+        }
+        assertThat(output.toString(StandardCharsets.UTF_8)).contains("Discord message tools include bounded inline uploads.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", ALLOWED_GUILD})
     void messageSchemasAdvertiseRichArgumentsAndOnlyOfferGrantedCrosspost(String guilds) {
         JDA jda = mock(JDA.class);
         stubChannel(jda, CHANNEL, ALLOWED_GUILD);

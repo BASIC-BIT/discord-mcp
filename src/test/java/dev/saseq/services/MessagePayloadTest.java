@@ -18,6 +18,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MessagePayloadTest {
     @Test
+    void emptyEditRequiresAnUpload() {
+        assertThatThrownBy(() -> MessagePayload.edit("{}", null)).hasMessageContaining("at least one payloadJson field");
+        assertThatThrownBy(() -> MessagePayload.edit("{}", "[]")).hasMessageContaining("at least one payloadJson field");
+        assertThat(MessagePayload.edit("{}", """
+                [{"id":0,"filename":"note.txt","dataBase64":"YQ=="}]
+                """)).isInstanceOf(MultipartBody.class);
+    }
+
+    @Test
     void payloadFieldsArePinnedForGuildScopeReview() {
         assertThat(MessagePayload.CREATE_FIELDS).containsExactlyInAnyOrder("content", "nonce", "tts",
                 "embeds", "allowed_mentions", "message_reference", "components", "sticker_ids",

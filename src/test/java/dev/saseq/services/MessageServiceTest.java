@@ -829,9 +829,9 @@ class MessageServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true, false", "false, false", "false, true"})
+    @ValueSource(booleans = {true, false})
     @SuppressWarnings("unchecked")
-    void richEditsRequireBotAuthorshipAndOmitReferencedMessageBodies(boolean ownMessage, boolean emptyPatch) {
+    void richEditsRequireBotAuthorshipAndOmitReferencedMessageBodies(boolean ownMessage) {
         TextChannel channel = stubChannel();
         SelfUser bot = mock(SelfUser.class);
         when(jda.getSelfUser()).thenReturn(bot);
@@ -853,8 +853,7 @@ class MessageServiceTest {
         try (var actions = mockConstruction(RestActionImpl.class,
                 (action, call) -> when(action.complete()).thenReturn(discordMessage))) {
             if (!ownMessage) {
-                String patch = emptyPatch ? "{}" : "{\"flags\":4}";
-                assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, patch,
+                assertThatThrownBy(() -> messageService.editMessage(CHANNEL_ID, MESSAGE_ID, null, "{\"flags\":4}",
                         null, null, null)).hasMessage("Only messages authored by this bot can be edited");
                 assertThat(actions.constructed()).isEmpty();
                 return;
