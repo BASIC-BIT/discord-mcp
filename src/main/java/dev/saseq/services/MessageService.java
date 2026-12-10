@@ -402,7 +402,7 @@ public class MessageService {
                               @ToolParam(description = "Discord Edit Message JSON body for a bot-authored message. "
                                       + "Omit fields to keep them. "
                                       + "Supplied arrays replace existing arrays. When supplying attachments, "
-                                      + "include retained and new IDs.",
+                                      + "include retained and new IDs. Omit attachments to keep existing files and append new ones.",
                                       required = false) String payloadJson,
                               @ToolParam(description = "JSON array of uploads with id, filename, dataBase64, "
                                       + "and optional contentType. Requires payloadJson.",
@@ -434,8 +434,10 @@ public class MessageService {
                 throw new IllegalArgumentException("Channel not found by channelId");
             }
             String targetMessageId = DiscordSnowflake.canonicalize(messageId);
-            RequestBody body = MessagePayload.edit(payloadJson, filesJson);
-            requireBotAuthor(channel.retrieveMessageById(targetMessageId).complete());
+            Message original = channel.retrieveMessageById(targetMessageId).complete();
+            requireBotAuthor(original);
+            RequestBody body = MessagePayload.edit(payloadJson, filesJson,
+                    original.getAttachments().stream().map(Message.Attachment::getId).toList());
             DataObject edited = messageAction(Route.Messages.EDIT_MESSAGE.compile(targetId, targetMessageId), body)
                     .complete();
             return messageReceipt(edited).toString();

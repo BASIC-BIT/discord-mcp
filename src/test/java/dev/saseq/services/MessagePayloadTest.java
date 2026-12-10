@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -18,12 +19,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MessagePayloadTest {
     @Test
-    void emptyEditRequiresAnUpload() {
-        assertThatThrownBy(() -> MessagePayload.edit("{}", null)).hasMessageContaining("at least one payloadJson field");
-        assertThatThrownBy(() -> MessagePayload.edit("{}", "[]")).hasMessageContaining("at least one payloadJson field");
-        assertThat(MessagePayload.edit("{}", """
+    void fileOnlyEditRetainsAttachmentsAndBindsNewFiles() throws IOException {
+        var retained = List.of("123456789012345678");
+        assertThatThrownBy(() -> MessagePayload.edit("{}", null, retained))
+                .hasMessageContaining("at least one payloadJson field");
+        assertThatThrownBy(() -> MessagePayload.edit("{}", "[]", retained))
+                .hasMessageContaining("at least one payloadJson field");
+        String files = """
                 [{"id":0,"filename":"note.txt","dataBase64":"YQ=="}]
-                """)).isInstanceOf(MultipartBody.class);
+                """;
+        var request = (MultipartBody) MessagePayload.edit("{}", files, retained);
+        assertThat(body(request.part(0).body())).contains("\"attachments\"", "\"123456789012345678\"", "\"0\"");
+        assertThatThrownBy(() -> MessagePayload.edit("{\"attachments\":[]}", files, retained))
+                .hasMessageContaining("attachments must include an entry for each filesJson upload ID");
     }
 
     @Test
@@ -54,7 +62,7 @@ class MessagePayloadTest {
     void editPreservesTheDifferenceBetweenAnOmittedAndClearedField() throws IOException {
         String json = body(MessagePayload.edit("""
                 {"content":null,"embeds":[],"components":[]}
-                """, null));
+                """, null, List.of()));
         assertThat(json).contains("\"content\":null", "\"embeds\":[]", "\"components\":[]")
                 .doesNotContain("attachments", "flags");
     }
@@ -65,11 +73,12 @@ class MessagePayloadTest {
                 {"attachments":[{"id":"123456789012345678"},{"id":42,"filename":"new.txt","description":"New"}]}
                 """, """
                 [{"id":42,"filename":"new.txt","contentType":"text/plain","dataBase64":"cHJvb2Y="}]
-                """);
+                """, List.of("987654321098765432"));
 
         assertThat(request.size()).isEqualTo(2);
         assertThat(request.part(0).headers().get("Content-Disposition")).contains("name=\"payload_json\"");
-        assertThat(body(request.part(0).body())).contains("123456789012345678", "\"id\":42");
+        assertThat(body(request.part(0).body())).contains("123456789012345678", "\"id\":42")
+                .doesNotContain("987654321098765432");
         assertThat(request.part(1).headers().get("Content-Disposition")).contains("name=\"files[42]\"", "new.txt");
         assertThat(request.part(1).body().contentType().toString()).isEqualTo("text/plain");
         assertThat(body(request.part(1).body())).isEqualTo("proof");
@@ -77,7 +86,7 @@ class MessagePayloadTest {
 
     @Test
     void rejectsUnsupportedFieldsAndDuplicateUploadIndexes() {
-        assertThatThrownBy(() -> MessagePayload.edit("{\"poll\":{}}", null))
+        assertThatThrownBy(() -> MessagePayload.edit("{\"poll\":{}}", null, List.of()))
                 .hasMessage("Unsupported Discord message field: poll");
         assertThatThrownBy(() -> create("{}", """
                 [{"id":0,"filename":"a","dataBase64":"YQ=="},{"id":0,"filename":"b","dataBase64":"Yg=="}]

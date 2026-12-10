@@ -14,6 +14,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
@@ -45,27 +46,66 @@ final class MessagePayload {
     }
 
     static RequestBody create(Map<String, Object> payload, String filesJson) {
-        return build(payload, filesJson, CREATE_FIELDS);
+        List<Map<String, Object>> files = parseFiles(filesJson);
+        if (!files.isEmpty() && payload.get("attachments") instanceof List<?> attachments) {
+            attachmentIds(attachments);
+        }
+        return build(payload, files, CREATE_FIELDS);
     }
 
-    static RequestBody edit(String payloadJson, String filesJson) {
+    static RequestBody edit(String payloadJson, String filesJson, List<String> retainedAttachmentIds) {
         Map<String, Object> payload = parseObject(payloadJson, "payloadJson",
                 McpAccessPolicy.MAX_MESSAGE_PAYLOAD_CHARACTERS);
-        RequestBody body = build(payload, filesJson, EDIT_FIELDS);
-        if (payload.isEmpty() && !(body instanceof MultipartBody)) {
+        List<Map<String, Object>> files = parseFiles(filesJson);
+        if (payload.isEmpty() && files.isEmpty()) {
             throw new IllegalArgumentException("Provide at least one payloadJson field or file to edit");
         }
-        return body;
+        if (!files.isEmpty()) {
+            prepareEditAttachments(payload, files, retainedAttachmentIds);
+        }
+        return build(payload, files, EDIT_FIELDS);
     }
 
-    private static RequestBody build(Map<String, Object> payload, String filesJson, Set<String> fields) {
+    private static void prepareEditAttachments(Map<String, Object> payload, List<Map<String, Object>> files,
+                                               List<String> retainedAttachmentIds) {
+        List<String> uploadIds = files.stream()
+                .map(file -> requireMultipartId(file.get("id"), "filesJson upload"))
+                .toList();
+        if (!payload.containsKey("attachments")) {
+            // Discord replaces the attachment list on multipart PATCH unless these IDs are sent back.
+            List<Map<String, String>> attachments = new ArrayList<>();
+            retainedAttachmentIds.forEach(id -> attachments.add(Map.of("id", id)));
+            uploadIds.forEach(id -> attachments.add(Map.of("id", id)));
+            payload.put("attachments", attachments);
+            return;
+        }
+        if (!(payload.get("attachments") instanceof List<?> attachments)
+                || !attachmentIds(attachments).containsAll(uploadIds)) {
+            throw new IllegalArgumentException("payloadJson attachments must include an entry for each filesJson upload ID");
+        }
+    }
+
+    private static Set<String> attachmentIds(List<?> attachments) {
+        Set<String> ids = new HashSet<>();
+        for (Object entry : attachments) {
+            if (entry instanceof Map<?, ?> attachment && attachment.containsKey("id")) {
+                ids.add(requireMultipartId(attachment.get("id"), "payloadJson attachment"));
+            }
+        }
+        return ids;
+    }
+
+    private static RequestBody build(Map<String, Object> payload, List<Map<String, Object>> files, Set<String> fields) {
         for (String key : payload.keySet()) {
             if (!fields.contains(key)) {
                 throw new IllegalArgumentException("Unsupported Discord message field: " + key);
             }
         }
         RequestBody json = RequestBody.create(JSON_MAPPER.writeValueAsString(payload), JSON);
-        return withinRequestLimit(filesJson == null ? json : multipart(json, filesJson, payload.get("attachments")));
+        if (files.isEmpty()) {
+            return withinRequestLimit(json);
+        }
+        return withinRequestLimit(multipart(json, files));
     }
 
     static Map<String, Object> parseObject(String value, String argument, int maxCharacters) {
@@ -88,33 +128,30 @@ final class MessagePayload {
         throw new IllegalArgumentException(errorMessage);
     }
 
-    private static RequestBody multipart(RequestBody json, String filesJson, Object attachments) {
+    private static List<Map<String, Object>> parseFiles(String filesJson) {
+        if (filesJson == null) {
+            return List.of();
+        }
         if (filesJson.length() > McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS) {
             throw new IllegalArgumentException("filesJson exceeds the inline upload limit of "
                     + McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS + " characters");
         }
         List<Map<String, Object>> files = parse(filesJson, "filesJson must be a valid JSON array of uploads",
                 new TypeReference<List<Map<String, Object>>>() {});
-        if (files.isEmpty()) {
-            return json;
-        }
         if (files.size() > 10) {
             throw new IllegalArgumentException("Discord accepts at most ten files per message");
         }
-        if (attachments instanceof List<?> entries) {
-            for (Object entry : entries) {
-                if (entry instanceof Map<?, ?> attachment && attachment.containsKey("id")) {
-                    requireMultipartId(attachment.get("id"), "payloadJson attachment");
-                }
-            }
+        if (files.contains(null)) {
+            throw new IllegalArgumentException("Each filesJson entry must be a JSON object");
         }
+        return files;
+    }
+
+    private static MultipartBody multipart(RequestBody json, List<Map<String, Object>> files) {
         MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("payload_json", null, json);
         Set<String> indexes = new HashSet<>();
         for (Map<String, Object> file : files) {
-            if (file == null) {
-                throw new IllegalArgumentException("Each filesJson entry must be a JSON object");
-            }
             String index = requireMultipartId(file.get("id"), "filesJson upload");
             if (!indexes.add(index)) {
                 throw new IllegalArgumentException("Upload IDs must be unique");
