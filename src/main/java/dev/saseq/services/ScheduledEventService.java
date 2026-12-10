@@ -1746,6 +1746,7 @@ public class ScheduledEventService {
         if (exception == null) {
             throw new IllegalArgumentException("No exception exists for this occurrence");
         }
+        // Discord’s preview spec places occurrence attendees directly under the occurrence ID.
         Route.CompiledRoute route = DiscordRest.route(Method.GET,
                 "guilds/{guild_id}/scheduled-events/{event_id}/{exception_id}/users",
                 guild, eventId, exception.getString("event_exception_id"));
@@ -1785,8 +1786,18 @@ public class ScheduledEventService {
         } catch (RuntimeException failure) {
             writeFailure = failure;
         }
-        DataObject readback = fetchOccurrenceEvent(guild, eventId);
-        if (findOccurrenceException(readback, original) != null) {
+        DataObject readback;
+        DataObject remaining;
+        try {
+            readback = fetchOccurrenceEvent(guild, eventId);
+            remaining = findOccurrenceException(readback, original);
+        } catch (RuntimeException readFailure) {
+            if (writeFailure != null) {
+                readFailure.addSuppressed(writeFailure);
+            }
+            throw new IllegalStateException("Could not verify occurrence restore. Check its original start before retrying.", readFailure);
+        }
+        if (remaining != null) {
             throw new IllegalStateException("Discord readback still shows an exception for this occurrence", writeFailure);
         }
         return rescheduleReceipt("restored", readback, original, original,

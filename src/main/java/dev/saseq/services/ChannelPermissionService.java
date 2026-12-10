@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.entities.Guild;
@@ -202,28 +203,33 @@ public class ChannelPermissionService {
         return String.format("Successfully deleted permission overwrite for %s **%s** (ID: %s) from channel", targetType, targetName, targetId);
     }
 
-    @Tool(name = "get_channel_member_permissions", description = "Show the effective Discord permissions of a member in a channel")
+    @Tool(name = "get_channel_member_permissions", description = "Show a member's effective permissions in a non-thread guild channel")
     public String getChannelMemberPermissions(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Discord channel ID") String channelId,
             @ToolParam(description = "Discord user ID") String userId) {
-        var channel = requirePermissionChannel(channelId);
-        var member = channel.getGuild().retrieveMemberById(userId).complete();
-        return member.getPermissions(channel).toString();
+        Guild guild = getGuild(guildId);
+        IPermissionContainer channel = getPermissionContainer(guild, channelId);
+        Member member = guild.retrieveMemberById(DiscordSnowflake.canonicalize(userId)).complete();
+        return describePermissions("Member", member.getId(), channel, member);
     }
 
-    @Tool(name = "get_channel_role_permissions", description = "Show the effective Discord permissions of a role in a channel")
+    @Tool(name = "get_channel_role_permissions", description = "Show a role's effective permissions in a non-thread guild channel")
     public String getChannelRolePermissions(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Discord channel ID") String channelId,
             @ToolParam(description = "Discord role ID") String roleId) {
-        var channel = requirePermissionChannel(channelId);
-        var role = channel.getGuild().getRoleById(roleId);
-        if (role == null) throw new IllegalArgumentException("Role not found in the channel's server");
-        return role.getPermissions(channel).toString();
+        Guild guild = getGuild(guildId);
+        IPermissionContainer channel = getPermissionContainer(guild, channelId);
+        Role role = guild.getRoleById(DiscordSnowflake.canonicalize(roleId));
+        if (role == null) {
+            throw new IllegalArgumentException("Role not found by roleId");
+        }
+        return describePermissions("Role", role.getId(), channel, role);
     }
 
-    private GuildChannel requirePermissionChannel(String channelId) {
-        var channel = jda.getGuildChannelById(channelId);
-        if (channel == null) throw new IllegalArgumentException("Guild channel not found");
-        return channel;
+    private String describePermissions(String kind, String id, GuildChannel channel, IPermissionHolder holder) {
+        long raw = Permission.getRaw(holder.getPermissions(channel));
+        return "%s %s in channel %s: %d (%s)".formatted(kind, id, channel.getId(), raw, formatPermissions(raw));
     }
 }

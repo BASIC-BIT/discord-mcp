@@ -225,8 +225,9 @@ Important guild-scope behavior:
   invite-by-ID tools, `delete_webhook`, and `send_webhook_message`. Explicitly naming one of these
   tools in `DISCORD_MCP_ALLOWED_TOOLS` while guild scoping is enabled hard-fails startup instead of
   silently ignoring the operator's request.
-- `create_invite`, `list_invites`, `create_webhook`, and `list_webhooks` are omitted unless they
-  are explicitly allowlisted because they can return durable access credentials. Scoped
+- `create_invite`, `list_invites`, `get_guild_vanity_invite`, `create_webhook`, and `list_webhooks`
+  require an explicit grant because they can return durable access credentials. `list_guild_audit_log`
+  also requires a grant because it returns moderation history. Scoped
   `create_invite` also requires positive `maxAge` and `maxUses`. Keep a manual Discord revocation
   path when enabling a create-without-revoke capability.
 - `send_file`, `download_attachment`, and `set_guild_scheduled_event_image` are also omitted
@@ -920,15 +921,15 @@ A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/dis
 - [`edit_automod_rule`](): Edit a server AutoMod rule
 - [`edit_global_application_command`](): Edit one of this bot application's global commands
 - [`edit_guild_application_command`](): Edit one server command registered by this bot's application
-- [`edit_guild_onboarding`](): Update onboarding prompts, default channels, or enabled state
+- [`edit_guild_onboarding`](): Replace the server onboarding configuration with a complete configuration
 - [`edit_guild_soundboard_sound`](): Edit a server soundboard sound's name or volume
 - [`edit_guild_sticker`](): Edit a server sticker's name, description, or tags
 - [`edit_guild_welcome_screen`](): Update the welcome description, welcome channels, or enabled state
 - [`edit_stage_instance`](): Change an active Stage session's topic
 - [`end_stage_instance`](): End the live Stage session without deleting the channel
 - [`get_automod_rule`](): Read one server AutoMod rule
-- [`get_channel_member_permissions`](): Show the effective Discord permissions of a member in a channel
-- [`get_channel_role_permissions`](): Show the effective Discord permissions of a role in a channel
+- [`get_channel_member_permissions`](): Show a member's effective permissions in a non-thread guild channel
+- [`get_channel_role_permissions`](): Show a role's effective permissions in a non-thread guild channel
 - [`get_channel_webhook`](): Get a webhook's metadata in a specific channel without returning its token or URL
 - [`get_global_application_command`](): Read one of this bot application's global commands
 - [`get_guild_application_command`](): Read one command registered in a server by this bot's application

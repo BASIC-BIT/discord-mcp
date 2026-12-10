@@ -515,9 +515,35 @@ class ScheduledEventOccurrenceTest {
             assertThat(service.restoreScheduledEventOccurrence(guildId, eventId, TARGET)).contains("unchanged");
             assertThat(transport.requests).extracting(Request::method)
                     .containsExactly("GET", "GET", "GET", "DELETE", "GET", "GET");
-            assertThat(transport.requests.get(1).url().encodedPath()).endsWith("/" + EXCEPTION_ID + "/users");
+            assertThat(transport.requests.get(1).url().encodedPath())
+                    .endsWith("/guilds/" + guildId + "/scheduled-events/" + eventId + "/" + EXCEPTION_ID + "/users");
             assertThat(transport.requests.get(1).url().queryParameter("limit")).isEqualTo("3");
             assertThat(transport.requests.get(3).url().encodedPath()).endsWith("/exceptions/" + EXCEPTION_ID);
+        }
+    }
+
+    @Test
+    void reportsAnUnverifiedRestoreAndKeepsTheWriteErrorWhenReadbackAlsoFails() {
+        try (var transport = new OccurrenceTransport()) {
+            String guildId = "123456789012345678";
+            String eventId = "234567890123456789";
+            Guild guild = mock(Guild.class);
+            when(guild.getId()).thenReturn(guildId);
+            doReturn(guild).when(transport.jda).getGuildById(guildId);
+            var service = new ScheduledEventService(transport.jda);
+            DataObject moved = DataObject.fromJson(series(exception(false, "2090-01-11T20:00:00Z")))
+                    .put("id", eventId).put("guild_id", guildId);
+            moved.getArray("guild_scheduled_event_exceptions").getObject(0).put("event_id", eventId);
+            transport.writeStatus = 403;
+            transport.replies.add(moved.toString());
+            transport.replies.add("{\"code\":50013,\"message\":\"Missing Permissions\"}");
+            transport.replies.add("{}");
+
+            Throwable failure = catchThrowable(() -> service.restoreScheduledEventOccurrence(guildId, eventId, TARGET));
+            assertThat(failure).hasMessageContaining("Check its original start before retrying");
+            assertThat(failure.getCause().getSuppressed()).hasSize(1);
+            assertThat(failure.getCause().getSuppressed()[0]).hasMessageContaining("Missing Permissions");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "DELETE", "GET");
         }
     }
 

@@ -65,6 +65,7 @@ public final class McpAccessPolicy {
                     + "(archived threads and forum posts may be absent from the channel cache)";
     private static final Set<String> EXPLICIT_ONLY_WHEN_GUILD_SCOPED = Set.of(
             "create_invite", "list_invites", "create_webhook", "list_webhooks",
+            "get_guild_vanity_invite", "list_guild_audit_log",
             "send_file", "download_attachment", "set_guild_scheduled_event_image",
             "pin_message",
             "unpin_message",
@@ -103,6 +104,8 @@ public final class McpAccessPolicy {
     private static final Set<String> FILESYSTEM_TOOLS = Set.of(
             "send_file", "download_attachment", "set_guild_scheduled_event_image");
     private static final Set<String> BROADCAST_TOOLS = Set.of("publish_message");
+    private static final Set<String> CREDENTIAL_TOOLS = Set.of(
+            "create_invite", "list_invites", "get_guild_vanity_invite", "create_webhook", "list_webhooks");
     private static final Set<String> SCALAR_SCHEMA_TYPES = Set.of(
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
@@ -238,8 +241,8 @@ public final class McpAccessPolicy {
             Map.entry("create_guild_sticker", Set.of("guildId", "name", "description", "tags", "fileName", "fileData")),
             Map.entry("clear_message_reactions", Set.of("channelId", "messageId", "emoji")),
             Map.entry("bulk_delete_messages", Set.of("channelId", "messageIds")),
-            Map.entry("get_channel_member_permissions", Set.of("channelId", "userId")),
-            Map.entry("get_channel_role_permissions", Set.of("channelId", "roleId")),
+            Map.entry("get_channel_member_permissions", Set.of("guildId", "channelId", "userId")),
+            Map.entry("get_channel_role_permissions", Set.of("guildId", "channelId", "roleId")),
             Map.entry("get_channel_webhook", Set.of("channelId", "webhookId")),
             Map.entry("rename_channel_webhook", Set.of("channelId", "webhookId", "name")),
             Map.entry("delete_channel_webhook", Set.of("channelId", "webhookId")),
@@ -549,6 +552,8 @@ public final class McpAccessPolicy {
                             ? ", which can access configured host filesystem roots"
                             : BROADCAST_TOOLS.contains(toolName)
                             ? ", which broadcasts content to servers outside the allowed guild scope"
+                            : CREDENTIAL_TOOLS.contains(toolName)
+                            ? ", which can return a durable access credential"
                             : ""));
         }
         SchemaProperties schema;

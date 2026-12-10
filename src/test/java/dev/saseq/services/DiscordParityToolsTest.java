@@ -71,7 +71,8 @@ class DiscordParityToolsTest {
             doReturn(channel).when(transport.jda).getGuildChannelById(TARGET);
 
             assertThatThrownBy(() -> service.editGuildOnboarding(null, """
-                    {"prompts":[{"options":[{"channel_ids":["%s"]}]}]}
+                    {"prompts":[{"options":[{"channel_ids":["%s"]}]}],
+                     "default_channel_ids":[],"enabled":true,"mode":0}
                     """.formatted(TARGET))).hasMessageContaining("another server");
             assertThatThrownBy(() -> service.createAutomodRule(null, """
                     {"actions":[{"type":2,"metadata":{"channel_id":"%s"}}]}
@@ -81,6 +82,99 @@ class DiscordParityToolsTest {
                     """.formatted(TARGET))).hasMessageContaining("another server");
             assertThat(transport.requests).isEmpty();
         }
+    }
+
+    @Test
+    void onboardingRefusesPartialReplacementsAndSendsAllFourFields() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            assertThatThrownBy(() -> service.editGuildOnboarding(null, "{\"enabled\":true}"))
+                    .hasMessageContaining("replacement requires");
+            assertThatThrownBy(() -> service.editGuildOnboarding(null,
+                    "{\"enabled\":true,\"mode\":0,\"prompts\":null,\"default_channel_ids\":[]}"))
+                    .hasMessageContaining("replacement requires");
+            assertThat(transport.requests).isEmpty();
+
+            String complete = "{\"enabled\":true,\"mode\":0,\"prompts\":[],\"default_channel_ids\":[]}";
+            transport.replies.add(complete);
+            assertThat(DataObject.fromJson(service.editGuildOnboarding(null, complete)).getBoolean("enabled")).isTrue();
+            Request request = transport.requests.get(0);
+            assertThat(request.method()).isEqualTo("PUT");
+            assertThat(request.url().encodedPath()).endsWith("/guilds/" + GUILD + "/onboarding");
+            assertThat(DataObject.fromJson(transport.bodies.get(0)).keys())
+                    .containsExactlyInAnyOrder("enabled", "mode", "prompts", "default_channel_ids");
+        }
+    }
+
+    @Test
+    void bulkDeleteRejectsDuplicateEmptyAndUnsafeIdsBeforeCallingDiscord() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new MessageService(transport.jda, mock(dev.saseq.configs.McpAccessPolicy.class));
+            for (String invalid : java.util.List.of(TARGET + "," + TARGET, TARGET + ",",
+                    TARGET + ",../@me", TARGET)) {
+                assertThatThrownBy(() -> service.bulkDeleteMessages(GUILD, invalid))
+                        .isInstanceOf(IllegalArgumentException.class);
+            }
+            assertThat(transport.requests).isEmpty();
+        }
+    }
+
+    @Test
+    void uploadsRefuseOversizeInvalidBase64AndUnsafeFilenamesBeforeCallingDiscord() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            assertThatThrownBy(() -> service.createGuildSoundboardSound(null, "Sound", "audio/ogg",
+                    "A".repeat(GuildOperationsService.MAX_INLINE_MEDIA_BASE64_CHARACTERS + 1), null))
+                    .hasMessageContaining("512 KiB");
+            assertThatThrownBy(() -> service.createGuildSticker(null, "Sticker", "", "wave", "a.png", "%%%%"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("base64");
+            assertThatThrownBy(() -> service.createGuildSticker(null, "Sticker", "", "wave", "../a.png", "%%%%"))
+                    .hasMessageContaining("filename");
+            assertThatThrownBy(() -> service.createGuildSoundboardSound(null, "Sound", "audio/ogg", "AAAA", 1.1))
+                    .hasMessageContaining("between 0 and 1");
+            assertThat(transport.requests).isEmpty();
+        }
+    }
+
+    @Test
+    void stageAndBuiltInSoundUseTheDestinationChannelAndNativeDiscordPaths() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new VoiceChannelService(transport.jda);
+            transport.replies.add("{}");
+            transport.replies.add("{}");
+            service.startStageInstance(TARGET, "Test topic");
+            service.sendSoundboardSound(TARGET, "1");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("POST", "POST");
+            assertThat(transport.requests.get(0).url().encodedPath()).endsWith("/stage-instances");
+            assertThat(DataObject.fromJson(transport.bodies.get(0)).getString("channel_id")).isEqualTo(TARGET);
+            assertThat(transport.requests.get(1).url().encodedPath())
+                    .endsWith("/channels/" + TARGET + "/send-soundboard-sound");
+            assertThat(DataObject.fromJson(transport.bodies.get(1)).getString("sound_id")).isEqualTo("1");
+        }
+    }
+
+    @Test
+    void webhookLookupAndDeleteRejectAnIdFromAnotherChannel() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var target = mock(net.dv8tion.jda.api.entities.channel.concrete.TextChannel.class);
+        var other = mock(net.dv8tion.jda.api.entities.channel.concrete.TextChannel.class);
+        var entry = mock(net.dv8tion.jda.api.entities.Webhook.class);
+        var targetList = mock(net.dv8tion.jda.api.requests.RestAction.class);
+        var otherList = mock(net.dv8tion.jda.api.requests.RestAction.class);
+        when(jda.getGuildChannelById(GUILD)).thenReturn(target);
+        when(jda.getGuildChannelById(OTHER_GUILD)).thenReturn(other);
+        doReturn(targetList).when(target).retrieveWebhooks();
+        doReturn(otherList).when(other).retrieveWebhooks();
+        when(targetList.complete()).thenReturn(java.util.List.of());
+        when(otherList.complete()).thenReturn(java.util.List.of(entry));
+        when(entry.getId()).thenReturn(TARGET);
+        var service = new WebhookService(jda);
+
+        assertThatThrownBy(() -> service.getChannelWebhook(GUILD, TARGET)).hasMessageContaining("not found in the channel");
+        assertThatThrownBy(() -> service.deleteChannelWebhook(GUILD, TARGET)).hasMessageContaining("not found in the channel");
+        org.mockito.Mockito.verifyNoInteractions(other);
+        org.mockito.Mockito.verifyNoInteractions(entry);
     }
 
     @Test

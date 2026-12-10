@@ -6,6 +6,7 @@ import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.requests.Method;
 import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.utils.data.DataObject;
+import net.dv8tion.jda.api.utils.data.DataType;
 import net.dv8tion.jda.api.utils.FileUpload;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -58,12 +59,16 @@ public class GuildOperationsService {
         return request(Method.GET, "guilds/{guild_id}/onboarding", null, getGuildId(guildId));
     }
 
-    @Tool(name = "edit_guild_onboarding", description = "Update onboarding prompts, default channels, or enabled state")
+    @Tool(name = "edit_guild_onboarding", description = "Replace the server onboarding configuration with a complete configuration")
     public String editGuildOnboarding(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
-            @ToolParam(description = "Discord onboarding JSON with prompts, default_channel_ids, enabled, or mode") String onboardingJson) {
+            @ToolParam(description = "Complete Discord onboarding JSON with prompts, default_channel_ids, enabled, and mode") String onboardingJson) {
         String target = getGuildId(guildId);
         DataObject body = fields(onboardingJson, Set.of("prompts", "default_channel_ids", "enabled", "mode"));
+        if (!body.isType("prompts", DataType.ARRAY) || !body.isType("default_channel_ids", DataType.ARRAY)
+                || !body.isType("enabled", DataType.BOOLEAN) || !body.isType("mode", DataType.INT)) {
+            throw new IllegalArgumentException("Onboarding replacement requires prompts, default_channel_ids, enabled, and mode");
+        }
         validateOnboarding(target, body);
         return request(Method.PUT, "guilds/{guild_id}/onboarding", body, target);
     }
@@ -187,10 +192,10 @@ public class GuildOperationsService {
             @ToolParam(description = "Filename with a .png, .apng, .gif, or .json extension") String fileName,
             @ToolParam(description = "Base64 file bytes, at most 512 KiB decoded") String fileData) {
         String target = getGuildId(guildId);
-        byte[] bytes = decodeMedia(fileData);
         if (fileName == null || !fileName.matches("[A-Za-z0-9_\\-]{1,96}\\.(png|apng|gif|json)")) {
             throw new IllegalArgumentException("Use a plain sticker filename with a supported extension");
         }
+        byte[] bytes = decodeMedia(fileData);
         var guild = jda.getGuildById(target);
         if (guild == null) {
             throw new IllegalArgumentException("Discord server not found");
