@@ -111,7 +111,7 @@ public class ApplicationCommandService {
         if (json == null || json.length() > 16_384) {
             throw new IllegalArgumentException("Provide a command JSON object of at most 16,384 characters");
         }
-        DataObject body = DataObject.fromJson(json);
+        DataObject body = DiscordRest.parseArgumentObject("commandJson", json);
         if (body.keys().isEmpty() || !COMMAND_FIELDS.containsAll(body.keys())) {
             throw new IllegalArgumentException("Supply one or more supported command fields: " + COMMAND_FIELDS);
         }

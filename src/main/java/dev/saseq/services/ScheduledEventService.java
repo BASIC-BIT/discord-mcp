@@ -1747,7 +1747,7 @@ public class ScheduledEventService {
             throw new IllegalArgumentException("No exception exists for this occurrence");
         }
         // Operation list_guild_scheduled_event_exception_users in Discord's preview OpenAPI spec.
-        // GET /guilds/{guild_id}/scheduled-events/{event_id}/{exception_id}/users
+        // GET /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/{guild_scheduled_event_exception_id}/users
         // See the pinned route reference in docs/discord-api-parity.md.
         Route.CompiledRoute route = DiscordRest.route(Method.GET,
                 "guilds/{guild_id}/scheduled-events/{event_id}/{exception_id}/users",

@@ -3,7 +3,6 @@ package dev.saseq.services;
 import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
-import net.dv8tion.jda.api.exceptions.ParsingException;
 import net.dv8tion.jda.api.requests.Method;
 import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.utils.data.DataArray;
@@ -20,6 +19,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 
 @Service
 public class GuildOperationsService {
@@ -40,6 +40,8 @@ public class GuildOperationsService {
     private static final int MAX_INLINE_MEDIA_BASE64_CHARACTERS = 4 * ((MAX_INLINE_MEDIA_BYTES + 2) / 3);
     public static final int MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS = MAX_INLINE_MEDIA_BASE64_CHARACTERS + 64;
     private static final String SOUND = "guilds/{guild_id}/soundboard-sounds/{sound_id}";
+    private static final Set<String> AUDIT_CREDENTIAL_KEYS = Set.of("code", "vanity_url_code");
+    private final Object[] onboardingLocks = IntStream.range(0, 32).mapToObj(i -> new Object()).toArray();
     private final JDA jda;
     private final String defaultGuildId;
 
@@ -57,13 +59,26 @@ public class GuildOperationsService {
                 getGuildId(guildId)), limit, "after", after), null);
     }
 
-    @Tool(name = "list_guild_audit_log", description = "List recent audit log entries for a server, newest first")
+    @Tool(name = "list_guild_audit_log", description = "List recent server audit log entries, with invite codes and webhook credentials removed")
     public String listGuildAuditLog(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Maximum results, 1 to 100 (default 25)", required = false) Integer limit,
             @ToolParam(description = "Return entries before this snowflake ID", required = false) String before) {
-        return DiscordRest.request(jda, page(DiscordRest.route(Method.GET, "guilds/{guild_id}/audit-logs",
-                getGuildId(guildId)), limit, "before", before), null);
+        Route.CompiledRoute route = page(DiscordRest.route(Method.GET, "guilds/{guild_id}/audit-logs",
+                getGuildId(guildId)), limit, "before", before);
+        DataObject log = DiscordRest.readCompleteObject(jda, route, 1_000_000);
+        forEachObject(log, "audit_log_entries", entry -> forEachObject(entry, "changes", change -> {
+            if (AUDIT_CREDENTIAL_KEYS.contains(change.getString("key", ""))) {
+                change.remove("old_value");
+                change.remove("new_value");
+                change.put("redacted", true);
+            }
+        }));
+        forEachObject(log, "webhooks", webhook -> {
+            webhook.remove("token");
+            webhook.remove("url");
+        });
+        return DiscordRest.boundedResponse(route, log.toString());
     }
 
     @Tool(name = "get_guild_onboarding", description = "Read the server's onboarding prompts and default channel IDs")
@@ -73,12 +88,19 @@ public class GuildOperationsService {
     }
 
     @Tool(name = "edit_guild_onboarding", description = "Update selected server onboarding fields. Supplied prompts or default channels replace that list.")
-    public synchronized String editGuildOnboarding(
+    public String editGuildOnboarding(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Onboarding JSON fields to change: prompts, default_channel_ids, enabled, or mode") String onboardingJson) {
         String target = getGuildId(guildId);
         DataObject patch = fields("onboardingJson", onboardingJson, ONBOARDING_FIELDS.keySet(), MAX_ONBOARDING_CHARACTERS);
         validateOnboarding(target, patch);
+        // Serialize read-modify-write operations without locking every guild on one monitor.
+        synchronized (onboardingLocks[Math.floorMod(target.hashCode(), onboardingLocks.length)]) {
+            return updateOnboarding(target, patch);
+        }
+    }
+
+    private String updateOnboarding(String target, DataObject patch) {
         DataObject current = DiscordRest.readCompleteObject(jda,
                 DiscordRest.route(Method.GET, ONBOARDING, target), MAX_ONBOARDING_CHARACTERS);
         DataObject replacement = DataObject.empty();
@@ -320,6 +342,9 @@ public class GuildOperationsService {
         validateRoles(guildId, body, "exempt_roles");
         forEachObject(body, "actions", action -> {
             if (action.hasKey("metadata") && !action.isNull("metadata")) {
+                if (!action.isType("metadata", DataType.OBJECT)) {
+                    throw new IllegalArgumentException("AutoMod action metadata must be an object");
+                }
                 String alertChannel = action.getObject("metadata").getString("channel_id", null);
                 if (alertChannel != null) requireChannel(guildId, alertChannel);
             }
@@ -422,12 +447,7 @@ public class GuildOperationsService {
         if (json == null || json.length() > limit) {
             throw new IllegalArgumentException(argument + " must be a JSON object of at most " + limit + " characters");
         }
-        DataObject body;
-        try {
-            body = DataObject.fromJson(json);
-        } catch (ParsingException error) {
-            throw new IllegalArgumentException(argument + " must be a valid JSON object", error);
-        }
+        DataObject body = DiscordRest.parseArgumentObject(argument, json);
         if (body.keys().isEmpty() || !allowed.containsAll(body.keys())) {
             throw new IllegalArgumentException(argument + " must contain one or more supported fields: " + allowed);
         }

@@ -949,7 +949,7 @@ A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/dis
 - [`list_default_soundboard_sounds`](): List Discord's built-in soundboard sounds
 - [`list_global_application_commands`](): List this bot application's global commands
 - [`list_guild_application_commands`](): List this bot application's commands registered in a server
-- [`list_guild_audit_log`](): List recent audit log entries for a server, newest first
+- [`list_guild_audit_log`](): List recent server audit log entries with invite codes and webhook credentials removed
 - [`list_guild_integrations`](): List the integrations installed in a server
 - [`list_guild_members`](): List a page of server members with stable user and role IDs
 - [`list_guild_scheduled_event_occurrence_users`](): List interested users for an existing recurring event exception, identified by its original start

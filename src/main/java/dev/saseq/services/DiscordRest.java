@@ -2,6 +2,7 @@ package dev.saseq.services;
 
 import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.exceptions.ParsingException;
 import net.dv8tion.jda.api.requests.Method;
 import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.utils.data.DataObject;
@@ -36,7 +37,10 @@ final class DiscordRest {
     }
 
     static String request(JDA jda, Route.CompiledRoute route, DataObject body) {
-        String result = execute(jda, route, body);
+        return boundedResponse(route, execute(jda, route, body));
+    }
+
+    static String boundedResponse(Route.CompiledRoute route, String result) {
         if (result.length() <= MAX_RESPONSE_CHARACTERS) {
             return result;
         }
@@ -44,8 +48,7 @@ final class DiscordRest {
             return DataObject.empty().put("writeAccepted", true).put("truncated", true)
                     .put("responseCharacters", result.length()).toString();
         }
-        String path = route.getCompiledRoute();
-        if (path.contains("?limit=") || path.contains("&limit=")) {
+        if (acceptsPageLimit(route)) {
             throw new IllegalStateException("Discord response exceeded the 256,000-character limit. Request fewer results.");
         }
         return DataObject.empty().put("truncated", true).put("responseCharacters", result.length())
@@ -55,9 +58,23 @@ final class DiscordRest {
     static DataObject readCompleteObject(JDA jda, Route.CompiledRoute route, int maxCharacters) {
         String result = execute(jda, route, null);
         if (result.length() > maxCharacters) {
-            throw new IllegalStateException("Discord returned too much configuration data to preserve during the update");
+            throw new IllegalStateException("Discord response exceeded the " + maxCharacters + "-character limit."
+                    + (acceptsPageLimit(route) ? " Request fewer results." : ""));
         }
         return DataObject.fromJson(result);
+    }
+
+    static DataObject parseArgumentObject(String argument, String json) {
+        try {
+            return DataObject.fromJson(json);
+        } catch (ParsingException error) {
+            throw new IllegalArgumentException(argument + " must be a valid JSON object", error);
+        }
+    }
+
+    private static boolean acceptsPageLimit(Route.CompiledRoute route) {
+        String path = route.getCompiledRoute();
+        return path.contains("?limit=") || path.contains("&limit=");
     }
 
     private static String execute(JDA jda, Route.CompiledRoute route, DataObject body) {

@@ -165,6 +165,11 @@ class DiscordParityToolsTest {
                     .hasMessageContaining("welcome_channels[0] must be an object");
             assertThatThrownBy(() -> service.editGuildWelcomeScreen(null, "{\"welcome_channels\":[{\"channelId\":\"id\"}]}"))
                     .hasMessageContaining("channel_id string");
+            assertThatThrownBy(() -> new ApplicationCommandService(transport.jda, GUILD)
+                    .createGuildApplicationCommand(null, "{bad"))
+                    .hasMessageContaining("commandJson must be a valid JSON object");
+            assertThatThrownBy(() -> service.createAutomodRule(null, "{\"actions\":[{\"metadata\":5}]}"))
+                    .hasMessageContaining("AutoMod action metadata must be an object");
             assertThat(transport.requests).isEmpty();
         }
     }
@@ -372,6 +377,50 @@ class DiscordParityToolsTest {
                     "data:audio/ogg;base64,AAAA", null);
             assertThat(DataObject.fromJson(transport.bodies.get(0)).getString("sound"))
                     .isEqualTo("data:audio/ogg;base64,AAAA");
+        }
+    }
+
+    @Test
+    void missingPollDistinguishesWithheldContentFromAnAbsentPoll() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var channel = mock(net.dv8tion.jda.api.entities.channel.concrete.TextChannel.class);
+        var message = mock(net.dv8tion.jda.api.entities.Message.class);
+        var action = mock(net.dv8tion.jda.api.requests.RestAction.class);
+        when(jda.getTextChannelById(GUILD)).thenReturn(channel);
+        doReturn(action).when(channel).retrieveMessageById(TARGET);
+        when(action.complete()).thenReturn(message);
+        when(message.getContentRaw()).thenReturn("");
+        var intent = net.dv8tion.jda.api.requests.GatewayIntent.MESSAGE_CONTENT;
+        when(jda.getGatewayIntents()).thenReturn(java.util.EnumSet.noneOf(intent.getDeclaringClass()));
+
+        var service = new MessageService(jda, mock(dev.saseq.configs.McpAccessPolicy.class));
+        assertThatThrownBy(() -> service.getMessagePoll(GUILD, TARGET))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("DISCORD_MCP_ENABLE_MESSAGE_CONTENT");
+        when(jda.getGatewayIntents()).thenReturn(java.util.EnumSet.of(intent));
+        assertThatThrownBy(() -> service.getMessagePoll(GUILD, TARGET))
+                .hasMessage("Message does not contain a poll");
+    }
+
+    @Test
+    void auditLogPreservesOrdinaryChangesAndRedactsBothInviteFieldsAndWebhookCredentials() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            transport.replies.add("""
+                    {"audit_log_entries":[{"id":"%s","changes":[
+                      {"key":"code","old_value":"previous-code","new_value":"current-code"},
+                      {"key":"vanity_url_code","new_value":"vanity-code"},
+                      {"key":"name","new_value":"ordinary rename"}
+                    ]}],"webhooks":[{"name":"announcements","token":"webhook-token","url":"webhook-url"}]}
+                    """.formatted(TARGET));
+            String json = service.listGuildAuditLog(null, 20, null);
+            assertThat(json).doesNotContain("previous-code", "current-code", "vanity-code", "webhook-token", "webhook-url");
+            var log = DataObject.fromJson(json);
+            var changes = log.getArray("audit_log_entries").getObject(0).getArray("changes");
+            assertThat(changes.getObject(0).getBoolean("redacted")).isTrue();
+            assertThat(changes.getObject(1).getBoolean("redacted")).isTrue();
+            assertThat(changes.getObject(2).getString("new_value")).isEqualTo("ordinary rename");
+            assertThat(log.getArray("webhooks").getObject(0).getString("name")).isEqualTo("announcements");
         }
     }
 

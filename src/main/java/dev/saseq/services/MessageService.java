@@ -1737,8 +1737,13 @@ public class MessageService {
     public String getMessagePoll(
             @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
             @ToolParam(description = "Message ID") String messageId) {
-        var poll = requireMessageChannel(channelId).retrieveMessageById(messageId).complete().getPoll();
+        Message message = requireMessageChannel(channelId).retrieveMessageById(messageId).complete();
+        var poll = message.getPoll();
         if (poll == null) {
+            if (!isMessageContentAvailable(message, message.getContentRaw())) {
+                throw new IllegalStateException("Poll content is unavailable. Enable the Discord Message Content Intent"
+                        + " and set DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true to read member-authored polls.");
+            }
             throw new IllegalArgumentException("Message does not contain a poll");
         }
         DataArray answers = DataArray.empty();
