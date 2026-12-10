@@ -23,6 +23,7 @@ import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
+import net.dv8tion.jda.api.exceptions.ParsingException;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.utils.FileUpload;
 import net.dv8tion.jda.api.utils.data.DataArray;
@@ -1694,16 +1695,21 @@ public class MessageService {
                 throw new IllegalArgumentException("before must be an ISO 8601 pin timestamp with a time zone", error);
             }
         }
-        DataObject response = DataObject.fromJson(DiscordRest.request(jda, route, null));
-        DataArray pins = DataArray.empty();
-        DataArray items = response.getArray("items");
-        for (int i = 0; i < items.length(); i++) {
-            DataObject item = items.getObject(i);
-            pins.add(DataObject.empty().put("messageId", item.getObject("message").getString("id"))
-                    .put("pinnedAt", item.getString("pinned_at")));
+        String json = DiscordRest.request(jda, route, null);
+        try {
+            DataObject response = DataObject.fromJson(json);
+            DataArray pins = DataArray.empty();
+            DataArray items = response.getArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                DataObject item = items.getObject(i);
+                pins.add(DataObject.empty().put("messageId", item.getObject("message").getString("id"))
+                        .put("pinnedAt", item.getString("pinned_at")));
+            }
+            return DataObject.empty().put("channelId", channelId).put("pins", pins)
+                    .put("hasMore", response.getBoolean("has_more")).toString();
+        } catch (ParsingException error) {
+            throw new IllegalStateException("Discord returned an unreadable pin listing for the channel", error);
         }
-        return DataObject.empty().put("channelId", channelId).put("pins", pins)
-                .put("hasMore", response.getBoolean("has_more")).toString();
     }
 
     @Tool(name = "pin_message", description = "Pin a message in a channel")

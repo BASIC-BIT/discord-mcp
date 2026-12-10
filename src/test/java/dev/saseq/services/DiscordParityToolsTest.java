@@ -42,6 +42,9 @@ class DiscordParityToolsTest {
             transport.replies.add("{\"items\":[],\"has_more\":false}");
             service.listPinnedMessages(GUILD, 50, " ");
             assertThat(transport.requests.get(1).url().queryParameter("before")).isNull();
+            transport.replies.add("{\"items\":[{\"pinned_at\":\"2026-12-01T02:00:00Z\"}],\"has_more\":false}");
+            assertThatThrownBy(() -> service.listPinnedMessages(GUILD, 25, null))
+                    .hasMessageContaining("unreadable pin listing");
         }
     }
 
@@ -130,9 +133,9 @@ class DiscordParityToolsTest {
             var service = new GuildOperationsService(transport.jda, GUILD);
             transport.replies.add("""
                     {"enabled":false,"mode":0,"default_channel_ids":[],
-                     "prompts":[{"id":"%s","title":"Colors","response_only":"drop","options":[
+                     "prompts":[{"id":"%s","title":"Colors","options":[
                        {"id":"%s","title":"Custom","emoji":{"id":"%s","name":"glow","animated":true},
-                        "role_ids":["%s"],"response_only":"drop"},
+                        "role_ids":["%s"]},
                        {"id":"%s","title":"Unicode","emoji":{"id":null,"name":"\u2728"}}
                      ]}]}
                     """.formatted(TARGET, TARGET, APP, OTHER_GUILD, APP));
@@ -143,8 +146,7 @@ class DiscordParityToolsTest {
             var prompt = body.getArray("prompts").getObject(0);
             var custom = prompt.getArray("options").getObject(0);
             var unicode = prompt.getArray("options").getObject(1);
-            assertThat(prompt.keys()).doesNotContain("response_only");
-            assertThat(custom.keys()).doesNotContain("emoji", "response_only");
+            assertThat(custom.keys()).doesNotContain("emoji");
             assertThat(custom.getString("emoji_id")).isEqualTo(APP);
             assertThat(custom.getString("emoji_name")).isEqualTo("glow");
             assertThat(custom.getBoolean("emoji_animated")).isTrue();
@@ -152,6 +154,21 @@ class DiscordParityToolsTest {
             assertThat(unicode.getString("emoji_id", null)).isNull();
             assertThat(unicode.getString("emoji_name")).isEqualTo("\u2728");
             assertThat(unicode.keys()).doesNotContain("emoji");
+        }
+    }
+
+    @Test
+    void onboardingRefusesToDropAnUnknownOptionFieldDuringReplacement() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            transport.replies.add("""
+                    {"enabled":false,"mode":0,"default_channel_ids":[],
+                     "prompts":[{"title":"Test","options":[{"title":"Option","new_setting":true}]}]}
+                    """);
+            assertThatThrownBy(() -> service.editGuildOnboarding(null, "{\"enabled\":true}"))
+                    .hasMessageContaining("new_setting")
+                    .hasMessageContaining("update was not sent");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET");
         }
     }
 
@@ -475,6 +492,8 @@ class DiscordParityToolsTest {
             assertThat(DataObject.fromJson(transport.bodies.get(0)).getString("description")).isEqualTo("Updated");
             assertThatThrownBy(() -> service.createGuildApplicationCommand(GUILD, "{\"application_id\":\"10\"}"))
                     .hasMessageContaining("supported command fields");
+            assertThatThrownBy(() -> service.getGuildApplicationCommand(GUILD, "invalid"))
+                    .hasMessageContaining("command_id must be a Discord snowflake");
             assertThat(transport.requests).hasSize(1);
         }
     }

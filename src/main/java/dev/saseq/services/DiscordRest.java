@@ -8,10 +8,11 @@ import net.dv8tion.jda.api.requests.Route;
 import net.dv8tion.jda.api.utils.data.DataObject;
 import net.dv8tion.jda.internal.requests.RestActionImpl;
 
-import java.util.Arrays;
+import java.util.regex.Pattern;
 
 final class DiscordRest {
     private static final int MAX_RESPONSE_CHARACTERS = 256_000;
+    private static final Pattern PATH_PARAMETER = Pattern.compile("\\{([a-z_]+)\\}");
 
     private DiscordRest() {}
 
@@ -32,7 +33,17 @@ final class DiscordRest {
     }
 
     static Route.CompiledRoute route(Method method, String path, String... ids) {
-        String[] validated = Arrays.stream(ids).map(DiscordSnowflake::canonicalize).toArray(String[]::new);
+        var parameters = PATH_PARAMETER.matcher(path);
+        String[] validated = new String[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            if (!parameters.find()) {
+                throw new IllegalArgumentException("Too many Discord route parameters");
+            }
+            if (!DiscordSnowflake.isValid(ids[i])) {
+                throw new IllegalArgumentException(parameters.group(1) + " must be a Discord snowflake");
+            }
+            validated[i] = DiscordSnowflake.canonicalize(ids[i]);
+        }
         return Route.custom(method, path).compile(validated);
     }
 

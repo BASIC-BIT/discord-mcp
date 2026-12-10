@@ -592,6 +592,21 @@ class ScheduledEventOccurrenceTest {
         }
     }
 
+    @Test
+    void reportsTheWriteErrorWhenTheOccurrenceDidNotMove() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = service(transport);
+            transport.writeStatus = 403;
+            transport.replies.add(series("[]"));
+            transport.replies.add("{\"code\":50013,\"message\":\"Missing Permissions\"}");
+            transport.replies.add(series("[]"));
+            assertThatThrownBy(() -> service.rescheduleScheduledEventOccurrence("123", "234", TARGET,
+                    "2090-01-11T20:00:00Z", null))
+                    .hasMessageContaining("Missing Permissions");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "POST", "GET");
+        }
+    }
+
     private ScheduledEventService service(OccurrenceTransport transport) {
         Guild guild = mock(Guild.class);
         when(guild.getId()).thenReturn("123");

@@ -378,7 +378,7 @@ public class GuildOperationsService {
             }
             DataArray options = DataArray.empty();
             forEachObject(prompt, "options", option -> {
-                DataObject request = copyFields(option, ONBOARDING_OPTION_FIELDS);
+                DataObject request = copyOnboardingFields(option, ONBOARDING_OPTION_FIELDS, "emoji", "option");
                 // Discord reads an emoji object but accepts separate emoji fields in a replacement.
                 if (option.hasKey("emoji") && !option.isNull("emoji")) {
                     if (!option.isType("emoji", DataType.OBJECT)) {
@@ -391,16 +391,21 @@ public class GuildOperationsService {
                 }
                 options.add(request);
             });
-            prompts.add(copyFields(prompt, ONBOARDING_PROMPT_FIELDS).put("options", options));
+            prompts.add(copyOnboardingFields(prompt, ONBOARDING_PROMPT_FIELDS, "options", "prompt")
+                    .put("options", options));
         });
         return prompts;
     }
 
-    private static DataObject copyFields(DataObject source, Set<String> fields) {
+    private static DataObject copyOnboardingFields(DataObject source, Set<String> fields,
+                                                  String transformedField, String kind) {
         DataObject result = DataObject.empty();
-        for (String field : fields) {
-            if (source.hasKey(field)) {
+        for (String field : source.keys()) {
+            if (fields.contains(field)) {
                 result.put(field, source.isNull(field) ? null : source.get(field));
+            } else if (!transformedField.equals(field)) {
+                throw new IllegalArgumentException("Unsupported onboarding " + kind + " field: " + field
+                        + ". The update was not sent.");
             }
         }
         return result;

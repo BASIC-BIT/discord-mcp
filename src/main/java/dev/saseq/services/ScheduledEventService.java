@@ -1726,9 +1726,13 @@ public class ScheduledEventService {
             if (writeFailure != null) {
                 readFailure.addSuppressed(writeFailure);
             }
-            throw new IllegalStateException("Could not verify the occurrence move. Check its original start before retrying.", readFailure);
+            String writeReason = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+            throw new IllegalStateException("Could not verify the occurrence move." + writeReason
+                    + " Check its original start before retrying.", readFailure);
         }
-        throw new IllegalStateException("Discord readback did not show the requested occurrence move.", writeFailure);
+        String writeReason = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+        throw new IllegalStateException("Discord readback did not show the requested occurrence move." + writeReason,
+                writeFailure);
     }
 
     @Tool(name = "list_guild_scheduled_event_occurrence_users",
