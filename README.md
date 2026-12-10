@@ -755,6 +755,8 @@ mvn -Dtest=DiscordLiveIntegrationTest test
 
 ## 🛠️ Available Tools
 
+Additional coverage and supported deployment scopes are described in the [Discord API coverage guide](docs/discord-api-parity.md).
+
 #### Server Information
 - [`get_server_info`](): Get detailed discord server information
 - [`get_bot_info`](): Get the authenticated Discord bot identity for a server as structured JSON.
@@ -895,3 +897,70 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 <hr>
 
 A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/discord-mcp/wiki).
+
+### Additional Discord API operations
+
+- [`add_thread_member`](): Add a member to a thread
+- [`bulk_delete_messages`](): Delete 2 to 100 specified messages from one guild channel. Discord rejects messages older than two weeks
+- [`clear_message_reactions`](): Remove all reactions on a message, or all reactions for the specified emoji
+- [`close_message_poll`](): End voting on a poll posted by the bot
+- [`create_automod_rule`](): Create a server AutoMod rule
+- [`create_global_application_command`](): Create a global command for this bot's application. Discord replaces a command with the same name and type
+- [`create_guild_application_command`](): Create a server command for this bot's application. Discord replaces a command with the same name and type
+- [`create_guild_soundboard_sound`](): Upload a short MP3 or Ogg sound to a server soundboard
+- [`create_guild_sticker`](): Upload an inline PNG, APNG, GIF, or Lottie sticker to a server
+- [`create_thread`](): Create an ordinary public or private thread
+- [`create_thread_from_message`](): Start a public thread from an existing message
+- [`delete_automod_rule`](): Delete a server AutoMod rule
+- [`delete_channel_webhook`](): Delete a webhook belonging to the specified channel
+- [`delete_global_application_command`](): Delete one of this bot application's global commands
+- [`delete_guild_application_command`](): Delete one server command registered by this bot's application
+- [`delete_guild_soundboard_sound`](): Delete a soundboard sound from a server
+- [`delete_guild_sticker`](): Delete a server sticker
+- [`edit_automod_rule`](): Edit a server AutoMod rule
+- [`edit_global_application_command`](): Edit one of this bot application's global commands
+- [`edit_guild_application_command`](): Edit one server command registered by this bot's application
+- [`edit_guild_onboarding`](): Update onboarding prompts, default channels, or enabled state
+- [`edit_guild_soundboard_sound`](): Edit a server soundboard sound's name or volume
+- [`edit_guild_sticker`](): Edit a server sticker's name, description, or tags
+- [`edit_guild_welcome_screen`](): Update the welcome description, welcome channels, or enabled state
+- [`edit_stage_instance`](): Change an active Stage session's topic
+- [`end_stage_instance`](): End the live Stage session without deleting the channel
+- [`get_automod_rule`](): Read one server AutoMod rule
+- [`get_channel_member_permissions`](): Show the effective Discord permissions of a member in a channel
+- [`get_channel_role_permissions`](): Show the effective Discord permissions of a role in a channel
+- [`get_channel_webhook`](): Get a webhook's metadata in a specific channel without returning its token or URL
+- [`get_global_application_command`](): Read one of this bot application's global commands
+- [`get_guild_application_command`](): Read one command registered in a server by this bot's application
+- [`get_guild_onboarding`](): Read the server's onboarding prompts and default channel IDs
+- [`get_guild_scheduled_event`](): Get one scheduled event including its provider recurrence fields
+- [`get_guild_soundboard_sound`](): Get soundboard sound metadata for a server
+- [`get_guild_sticker`](): Read a server sticker's details
+- [`get_guild_vanity_invite`](): Read the server's vanity invite and use count
+- [`get_guild_welcome_screen`](): Read the server's welcome screen
+- [`get_message_poll`](): Read a poll's answer IDs, vote totals, and finalization state
+- [`get_stage_instance`](): Get the active Stage session for a channel
+- [`join_thread`](): Join a thread as the bot
+- [`leave_thread`](): Leave a thread as the bot
+- [`list_automod_rules`](): List a server's AutoMod rules
+- [`list_default_soundboard_sounds`](): List Discord's built-in soundboard sounds
+- [`list_global_application_commands`](): List this bot application's global commands
+- [`list_guild_application_commands`](): List this bot application's commands registered in a server
+- [`list_guild_audit_log`](): List recent audit log entries for a server, newest first
+- [`list_guild_integrations`](): List the integrations installed in a server
+- [`list_guild_members`](): List a page of server members with stable user and role IDs
+- [`list_guild_scheduled_event_occurrence_users`](): List interested users for an existing recurring event exception, identified by its original start
+- [`list_guild_soundboard_sounds`](): List a server's available soundboard sounds
+- [`list_guild_stickers`](): List a server's stickers
+- [`list_message_reaction_users`](): List users who reacted with a specified emoji
+- [`list_pinned_messages`](): List pinned message IDs and pin timestamps, with a before cursor for pagination
+- [`list_poll_voters`](): List user IDs for a poll answer
+- [`list_thread_members`](): List member user IDs in a thread
+- [`pin_message`](): Pin a message in a channel
+- [`remove_thread_member`](): Remove a member from a thread
+- [`rename_channel_webhook`](): Rename a webhook in a specific channel
+- [`reschedule_guild_scheduled_event_occurrence`](): Move one future occurrence without changing the series. Use the original start from the occurrence lookup
+- [`restore_guild_scheduled_event_occurrence`](): Remove a future occurrence's cancellation or time override so it runs on the current recurrence schedule
+- [`send_soundboard_sound`](): Play a built-in sound or a sound from the destination voice channel's server
+- [`start_stage_instance`](): Open a live session in a Stage channel
+- [`unpin_message`](): Remove a message from channel pins

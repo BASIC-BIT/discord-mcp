@@ -1,5 +1,10 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
+import net.dv8tion.jda.api.requests.Method;
+import net.dv8tion.jda.api.requests.Route;
+import net.dv8tion.jda.api.utils.data.DataObject;
+
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.Region;
 import net.dv8tion.jda.api.entities.Guild;
@@ -231,5 +236,53 @@ public class VoiceChannelService {
         } catch (InsufficientPermissionException e) {
             throw new IllegalArgumentException("Bot lacks permission to mute/deafen members");
         }
+    }
+
+    @Tool(name = "get_stage_instance", description = "Get the active Stage session for a channel")
+    public String getStageInstance(
+            @ToolParam(description = "Stage channel ID") String channelId) {
+        return stageRequest(Method.GET, channelId, null);
+    }
+
+    @Tool(name = "start_stage_instance", description = "Open a live session in a Stage channel")
+    public String startStageInstance(
+            @ToolParam(description = "Stage channel ID") String channelId,
+            @ToolParam(description = "Stage topic (1 to 120 characters)") String topic) {
+        return DiscordRest.request(jda, Route.custom(Method.POST, "stage-instances").compile(),
+                DataObject.empty().put("channel_id", DiscordSnowflake.canonicalize(channelId)).put("topic", topic));
+    }
+
+    @Tool(name = "edit_stage_instance", description = "Change an active Stage session's topic")
+    public String editStageInstance(
+            @ToolParam(description = "Stage channel ID") String channelId,
+            @ToolParam(description = "Stage topic (1 to 120 characters)") String topic) {
+        return stageRequest(Method.PATCH, channelId, DataObject.empty().put("topic", topic));
+    }
+
+    @Tool(name = "end_stage_instance", description = "End the live Stage session without deleting the channel")
+    public String endStageInstance(
+            @ToolParam(description = "Stage channel ID") String channelId) {
+        stageRequest(Method.DELETE, channelId, null);
+        return "Ended Stage session in channel " + channelId;
+    }
+
+    private String stageRequest(Method method, String channelId, DataObject body) {
+        return DiscordRest.request(jda, DiscordRest.route(method, "stage-instances/{channel_id}", channelId), body);
+    }
+
+    @Tool(name = "send_soundboard_sound", description = "Play a built-in sound or a sound from the destination voice channel's server")
+    public String sendSoundboardSound(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Soundboard sound ID") String soundId) {
+        String id = soundId != null && soundId.matches("[1-9][0-9]?")
+                ? soundId : DiscordSnowflake.canonicalize(soundId);
+        DiscordRest.request(jda, DiscordRest.route(Method.POST, "channels/{channel_id}/send-soundboard-sound", channelId),
+                DataObject.empty().put("sound_id", id));
+        return "Played sound " + id + " in channel " + channelId;
+    }
+
+    @Tool(name = "list_default_soundboard_sounds", description = "List Discord's built-in soundboard sounds")
+    public String listDefaultSoundboardSounds() {
+        return DiscordRest.request(jda, Route.custom(Method.GET, "soundboard-default-sounds").compile(), null);
     }
 }

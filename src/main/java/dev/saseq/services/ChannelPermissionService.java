@@ -201,4 +201,29 @@ public class ChannelPermissionService {
 
         return String.format("Successfully deleted permission overwrite for %s **%s** (ID: %s) from channel", targetType, targetName, targetId);
     }
+
+    @Tool(name = "get_channel_member_permissions", description = "Show the effective Discord permissions of a member in a channel")
+    public String getChannelMemberPermissions(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Discord user ID") String userId) {
+        var channel = requirePermissionChannel(channelId);
+        var member = channel.getGuild().retrieveMemberById(userId).complete();
+        return member.getPermissions(channel).toString();
+    }
+
+    @Tool(name = "get_channel_role_permissions", description = "Show the effective Discord permissions of a role in a channel")
+    public String getChannelRolePermissions(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Discord role ID") String roleId) {
+        var channel = requirePermissionChannel(channelId);
+        var role = channel.getGuild().getRoleById(roleId);
+        if (role == null) throw new IllegalArgumentException("Role not found in the channel's server");
+        return role.getPermissions(channel).toString();
+    }
+
+    private GuildChannel requirePermissionChannel(String channelId) {
+        var channel = jda.getGuildChannelById(channelId);
+        if (channel == null) throw new IllegalArgumentException("Guild channel not found");
+        return channel;
+    }
 }

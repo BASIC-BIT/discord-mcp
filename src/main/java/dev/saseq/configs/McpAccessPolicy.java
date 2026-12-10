@@ -1,6 +1,7 @@
 package dev.saseq.configs;
 
 import dev.saseq.DiscordSnowflake;
+import dev.saseq.services.GuildOperationsService;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.entities.sticker.Sticker;
@@ -65,6 +66,39 @@ public final class McpAccessPolicy {
     private static final Set<String> EXPLICIT_ONLY_WHEN_GUILD_SCOPED = Set.of(
             "create_invite", "list_invites", "create_webhook", "list_webhooks",
             "send_file", "download_attachment", "set_guild_scheduled_event_image",
+            "pin_message",
+            "unpin_message",
+            "close_message_poll",
+            "reschedule_guild_scheduled_event_occurrence",
+            "create_thread",
+            "create_thread_from_message",
+            "join_thread",
+            "leave_thread",
+            "add_thread_member",
+            "remove_thread_member",
+            "edit_guild_onboarding",
+            "edit_guild_welcome_screen",
+            "create_automod_rule",
+            "edit_automod_rule",
+            "delete_automod_rule",
+            "edit_guild_sticker",
+            "delete_guild_sticker",
+            "create_guild_application_command",
+            "edit_guild_application_command",
+            "delete_guild_application_command",
+            "start_stage_instance",
+            "edit_stage_instance",
+            "end_stage_instance",
+            "create_guild_sticker",
+            "clear_message_reactions",
+            "bulk_delete_messages",
+            "rename_channel_webhook",
+            "delete_channel_webhook",
+            "edit_guild_soundboard_sound",
+            "delete_guild_soundboard_sound",
+            "send_soundboard_sound",
+            "create_guild_soundboard_sound",
+            "restore_guild_scheduled_event_occurrence",
             "publish_message");
     private static final Set<String> FILESYSTEM_TOOLS = Set.of(
             "send_file", "download_attachment", "set_guild_scheduled_event_image");
@@ -73,12 +107,40 @@ public final class McpAccessPolicy {
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
+            "create_guild_soundboard_sound.audioData", GuildOperationsService.MAX_INLINE_MEDIA_BASE64_CHARACTERS,
+            "create_guild_sticker.fileData", GuildOperationsService.MAX_INLINE_MEDIA_BASE64_CHARACTERS,
             "send_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
             "send_message.filesJson", MAX_MESSAGE_FILES_JSON_CHARACTERS,
             "edit_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
             "edit_message.filesJson", MAX_MESSAGE_FILES_JSON_CHARACTERS,
             "send_file.fileData", MAX_ARGUMENT_STRING_CHARACTERS);
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
+            "list_pinned_messages.channelId",
+            "pin_message.channelId",
+            "unpin_message.channelId",
+            "list_message_reaction_users.channelId",
+            "get_message_poll.channelId",
+            "list_poll_voters.channelId",
+            "close_message_poll.channelId",
+            "create_thread.channelId",
+            "create_thread_from_message.channelId",
+            "join_thread.threadId",
+            "leave_thread.threadId",
+            "list_thread_members.threadId",
+            "add_thread_member.threadId",
+            "remove_thread_member.threadId",
+            "get_stage_instance.channelId",
+            "start_stage_instance.channelId",
+            "edit_stage_instance.channelId",
+            "end_stage_instance.channelId",
+            "clear_message_reactions.channelId",
+            "bulk_delete_messages.channelId",
+            "get_channel_member_permissions.channelId",
+            "get_channel_role_permissions.channelId",
+            "get_channel_webhook.channelId",
+            "rename_channel_webhook.channelId",
+            "delete_channel_webhook.channelId",
+            "send_soundboard_sound.channelId",
             "add_reaction.channelId",
             "create_forum_channel.categoryId",
             "create_forum_post.channelId",
@@ -125,6 +187,73 @@ public final class McpAccessPolicy {
     // future schema expansion fail closed instead of depending on a reviewer recognizing that a
     // new inviteCode, webhookUrl, filePath, or similar scalar carries cross-guild authority.
     private static final Map<String, Set<String>> REVIEWED_ARGUMENTS = Map.ofEntries(
+            Map.entry("list_pinned_messages", Set.of("channelId", "limit", "before")),
+            Map.entry("pin_message", Set.of("channelId", "messageId")),
+            Map.entry("unpin_message", Set.of("channelId", "messageId")),
+            Map.entry("list_message_reaction_users", Set.of("channelId", "messageId", "emoji", "limit")),
+            Map.entry("get_message_poll", Set.of("channelId", "messageId")),
+            Map.entry("list_poll_voters", Set.of("channelId", "messageId", "answerId", "limit")),
+            Map.entry("close_message_poll", Set.of("channelId", "messageId")),
+            Map.entry("create_thread", Set.of("channelId", "name", "privateThread")),
+            Map.entry("create_thread_from_message", Set.of("channelId", "messageId", "name")),
+            Map.entry("join_thread", Set.of("threadId")),
+            Map.entry("leave_thread", Set.of("threadId")),
+            Map.entry("list_thread_members", Set.of("threadId", "limit")),
+            Map.entry("add_thread_member", Set.of("threadId", "userId")),
+            Map.entry("remove_thread_member", Set.of("threadId", "userId")),
+            Map.entry("reschedule_guild_scheduled_event_occurrence", Set.of(
+                    "guildId", "eventId", "originalScheduledStartTime", "scheduledStartTime", "scheduledEndTime")),
+            Map.entry("list_guild_members", Set.of("guildId", "limit", "after")),
+            Map.entry("list_guild_audit_log", Set.of("guildId", "limit", "before")),
+            Map.entry("get_guild_onboarding", Set.of("guildId")),
+            Map.entry("edit_guild_onboarding", Set.of("guildId", "onboardingJson")),
+            Map.entry("get_guild_welcome_screen", Set.of("guildId")),
+            Map.entry("edit_guild_welcome_screen", Set.of("guildId", "welcomeJson")),
+            Map.entry("list_automod_rules", Set.of("guildId")),
+            Map.entry("get_automod_rule", Set.of("guildId", "ruleId")),
+            Map.entry("create_automod_rule", Set.of("guildId", "ruleJson")),
+            Map.entry("edit_automod_rule", Set.of("guildId", "ruleId", "ruleJson")),
+            Map.entry("delete_automod_rule", Set.of("guildId", "ruleId")),
+            Map.entry("list_guild_stickers", Set.of("guildId")),
+            Map.entry("get_guild_sticker", Set.of("guildId", "stickerId")),
+            Map.entry("edit_guild_sticker", Set.of("guildId", "stickerId", "name", "description", "tags")),
+            Map.entry("delete_guild_sticker", Set.of("guildId", "stickerId")),
+            Map.entry("list_guild_integrations", Set.of("guildId")),
+            Map.entry("get_guild_vanity_invite", Set.of("guildId")),
+            Map.entry("list_guild_soundboard_sounds", Set.of("guildId")),
+            Map.entry("list_guild_application_commands", Set.of("guildId")),
+            Map.entry("get_guild_application_command", Set.of("guildId", "commandId")),
+            Map.entry("create_guild_application_command", Set.of("guildId", "commandJson")),
+            Map.entry("edit_guild_application_command", Set.of("guildId", "commandId", "commandJson")),
+            Map.entry("delete_guild_application_command", Set.of("guildId", "commandId")),
+            Map.entry("list_global_application_commands", Set.of()),
+            Map.entry("get_global_application_command", Set.of("commandId")),
+            Map.entry("create_global_application_command", Set.of("commandJson")),
+            Map.entry("edit_global_application_command", Set.of("commandId", "commandJson")),
+            Map.entry("delete_global_application_command", Set.of("commandId")),
+            Map.entry("get_stage_instance", Set.of("channelId")),
+            Map.entry("start_stage_instance", Set.of("channelId", "topic")),
+            Map.entry("edit_stage_instance", Set.of("channelId", "topic")),
+            Map.entry("end_stage_instance", Set.of("channelId")),
+            Map.entry("create_guild_sticker", Set.of("guildId", "name", "description", "tags", "fileName", "fileData")),
+            Map.entry("clear_message_reactions", Set.of("channelId", "messageId", "emoji")),
+            Map.entry("bulk_delete_messages", Set.of("channelId", "messageIds")),
+            Map.entry("get_channel_member_permissions", Set.of("channelId", "userId")),
+            Map.entry("get_channel_role_permissions", Set.of("channelId", "roleId")),
+            Map.entry("get_channel_webhook", Set.of("channelId", "webhookId")),
+            Map.entry("rename_channel_webhook", Set.of("channelId", "webhookId", "name")),
+            Map.entry("delete_channel_webhook", Set.of("channelId", "webhookId")),
+            Map.entry("get_guild_scheduled_event", Set.of("guildId", "eventId")),
+            Map.entry("get_guild_soundboard_sound", Set.of("guildId", "soundId")),
+            Map.entry("edit_guild_soundboard_sound", Set.of("guildId", "soundId", "name", "volume")),
+            Map.entry("delete_guild_soundboard_sound", Set.of("guildId", "soundId")),
+            Map.entry("send_soundboard_sound", Set.of("channelId", "soundId")),
+            Map.entry("list_default_soundboard_sounds", Set.of()),
+            Map.entry("list_guild_scheduled_event_occurrence_users", Set.of(
+                    "guildId", "eventId", "originalScheduledStartTime", "limit", "after")),
+            Map.entry("restore_guild_scheduled_event_occurrence", Set.of(
+                    "guildId", "eventId", "originalScheduledStartTime")),
+            Map.entry("create_guild_soundboard_sound", Set.of("guildId", "name", "mediaType", "audioData", "volume")),
             Map.entry("add_reaction", Set.of("channelId", "messageId", "emoji")),
             Map.entry("assign_role", Set.of("guildId", "userId", "roleId")),
             Map.entry("ban_member", Set.of(
@@ -420,7 +549,7 @@ public final class McpAccessPolicy {
                             ? ", which can access configured host filesystem roots"
                             : BROADCAST_TOOLS.contains(toolName)
                             ? ", which broadcasts content to servers outside the allowed guild scope"
-                            : ", which can return a durable access credential"));
+                            : ""));
         }
         SchemaProperties schema;
         try {

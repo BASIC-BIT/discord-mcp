@@ -1,0 +1,27 @@
+# Discord API coverage
+
+This change brings the fork closer to the Discord app in Executor for day-to-day server work. Existing callers keep their tool names and message contracts. Every added write has its own tool grant in guild-scoped deployments.
+
+| Workflow | Coverage |
+| --- | --- |
+| Messages and announcements | Text, embeds, components, uploads, replies, forwarding, and safe crosspost retry. Adds pins, reaction user lookup and clearing, bounded bulk deletes, poll results, voters, and closing. |
+| Threads and forums | Existing forum creation, forum tags, active and archived public-thread discovery, and forum edits. Adds ordinary thread creation, public threads from messages, and thread membership. |
+| Events | Existing series edits, recurrence, cover management, and cancellation. Adds single-event lookup and moves, restores, and attendee lookup for exceptions identified by original date. |
+| Server management | Existing channels, roles, invitations, voice, and moderation. Adds paged members and audit logs, effective channel permissions, AutoMod, onboarding, welcome screen, vanity invite, and integration listing. |
+| Media and voice | Existing attachments and emoji. Adds server sticker and soundboard management, default sound discovery, playback, and live Stage sessions. Discord requires the bot to be connected to the destination voice channel to play a sound. |
+| Webhooks and commands | Existing basic webhook posting, creation, and listing. Adds channel-verified webhook metadata, renames and deletion, and guild and global command CRUD for the authenticated bot's application. Global command tools require an unscoped deployment. |
+
+The comparison uses Executor's 245-tool catalog. The fork gives equivalent ways to complete common bot tasks even when an operation maps to an existing tool with a different name. The remaining catalog includes OAuth2 user/account actions, interaction-token responses, OAuth-managed command permission overrides, commerce, partner SDKs, lobbies, organization-wide integrations and templates, and deprecated aliases. It also includes specialized actions such as cross-server sound playback and temporary voice status. The current addition keeps media uploads inline and bounded. Button clicks still require the handler for the bot application that owns the component.
+
+Discord permissions, bot installation, gateway state, feature eligibility, and channel type still apply. Scheduled event exceptions are present in Discord's preview spec and may need private provider verification before enabling the new write tools for staff.
+
+## Implementation and verification
+
+Use typed JDA operations where available. For other operations, compile fixed Discord routes through the same JDA request and rate-limit stack. All new writes stay individually grantable. Validate channel and role references inside guild-configuration bodies before making requests.
+
+Verify each new tool's declared arguments through the access-policy inventory. Exercise current paths, bounded pagination, same-guild checks, and occurrence retry behavior using the offline Discord transport. Run the full suite, publish one fork PR, and refresh checks and reviews against the current head until merge-ready.
+
+References
+
+- [Discord OpenAPI spec](https://github.com/discord/discord-api-spec)
+- [Discord API reference](https://docs.discord.com/developers/reference)

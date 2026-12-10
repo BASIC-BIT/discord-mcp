@@ -437,6 +437,90 @@ class ScheduledEventOccurrenceTest {
         }
     }
 
+    @Test
+    void reschedulesOneOccurrenceWithItsDurationAndSkipsTheSameWriteOnRetry() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = service(transport);
+            String moved = "2090-01-10T21:00:00Z";
+            String movedEnd = "2090-01-10T22:00:00Z";
+            var base = DataObject.fromJson(series("[]"))
+                    .put("scheduled_start_time", ANCHOR).put("scheduled_end_time", "2090-01-02T21:00:00Z");
+            var saved = DataObject.fromJson(series(exception(false, moved)))
+                    .put("scheduled_start_time", ANCHOR).put("scheduled_end_time", "2090-01-02T21:00:00Z");
+            transport.replies.add(base.toString());
+            transport.replies.add("{}");
+            transport.replies.add(saved.toString());
+            transport.replies.add(saved.toString());
+
+            var first = DataObject.fromJson(service.rescheduleScheduledEventOccurrence("123", "234", TARGET, moved, null));
+            var retry = DataObject.fromJson(service.rescheduleScheduledEventOccurrence("123", "234", TARGET, moved, null));
+
+            assertThat(first.getString("status")).isEqualTo("rescheduled");
+            assertThat(first.getString("effectiveScheduledEndTime")).isEqualTo(movedEnd);
+            assertThat(first.getBoolean("seriesConfirmedUnchanged")).isTrue();
+            assertThat(retry.getString("status")).isEqualTo("unchanged");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "POST", "GET", "GET");
+            var body = DataObject.fromJson(transport.bodies.get(1));
+            assertThat(body.getString("original_scheduled_start_time")).isEqualTo(TARGET);
+            assertThat(body.getString("scheduled_end_time")).isEqualTo(movedEnd);
+        }
+    }
+
+    @Test
+    void movesAnExistingExceptionByItsOriginalDateAndDoesNotReopenACanceledOne() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = service(transport);
+            String current = "2090-01-10T20:00:00Z";
+            String moved = "2090-01-11T20:00:00Z";
+            transport.replies.add(series(exception(false, current)));
+            transport.replies.add("{}");
+            transport.replies.add(series(exception(false, moved)));
+            transport.replies.add(series(exception(true, moved)));
+
+            assertThat(service.rescheduleScheduledEventOccurrence("123", "234", TARGET, moved, null))
+                    .contains(moved);
+            assertThatThrownBy(() -> service.rescheduleScheduledEventOccurrence("123", "234", TARGET, current, null))
+                    .hasMessageContaining("canceled");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "PATCH", "GET", "GET");
+            assertThat(transport.requests.get(1).url().encodedPath()).endsWith("/exceptions/" + EXCEPTION_ID);
+            assertThat(DataObject.fromJson(transport.bodies.get(1)).keys()).containsExactly("scheduled_start_time");
+        }
+    }
+
+    @Test
+    void readsOccurrenceAttendeesAndRestoresTheOriginalDate() {
+        try (var transport = new OccurrenceTransport()) {
+            String guildId = "123456789012345678";
+            String eventId = "234567890123456789";
+            Guild guild = mock(Guild.class);
+            when(guild.getId()).thenReturn(guildId);
+            doReturn(guild).when(transport.jda).getGuildById(guildId);
+            var service = new ScheduledEventService(transport.jda);
+
+            DataObject moved = DataObject.fromJson(series(exception(false, "2090-01-11T20:00:00Z")))
+                    .put("id", eventId).put("guild_id", guildId);
+            moved.getArray("guild_scheduled_event_exceptions").getObject(0).put("event_id", eventId);
+            DataObject restored = DataObject.fromJson(series("[]")).put("id", eventId).put("guild_id", guildId);
+            transport.replies.add(moved.toString());
+            transport.replies.add("[{\"user\":{\"id\":\"323456789012345678\"}}]");
+            transport.replies.add(moved.toString());
+            transport.replies.add("{}");
+            transport.replies.add(restored.toString());
+            transport.replies.add(restored.toString());
+
+            assertThat(service.listScheduledEventOccurrenceUsers(guildId, eventId, TARGET, 3, null))
+                    .contains("323456789012345678");
+            assertThat(service.restoreScheduledEventOccurrence(guildId, eventId, TARGET))
+                    .contains("restored", TARGET);
+            assertThat(service.restoreScheduledEventOccurrence(guildId, eventId, TARGET)).contains("unchanged");
+            assertThat(transport.requests).extracting(Request::method)
+                    .containsExactly("GET", "GET", "GET", "DELETE", "GET", "GET");
+            assertThat(transport.requests.get(1).url().encodedPath()).endsWith("/" + EXCEPTION_ID + "/users");
+            assertThat(transport.requests.get(1).url().queryParameter("limit")).isEqualTo("3");
+            assertThat(transport.requests.get(3).url().encodedPath()).endsWith("/exceptions/" + EXCEPTION_ID);
+        }
+    }
+
     private ScheduledEventService service(OccurrenceTransport transport) {
         Guild guild = mock(Guild.class);
         when(guild.getId()).thenReturn("123");

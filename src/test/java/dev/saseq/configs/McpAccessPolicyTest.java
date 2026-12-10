@@ -4,6 +4,8 @@ import dev.saseq.services.CategoryService;
 import dev.saseq.services.ChannelPermissionService;
 import dev.saseq.services.ChannelService;
 import dev.saseq.services.DiscordService;
+import dev.saseq.services.ApplicationCommandService;
+import dev.saseq.services.GuildOperationsService;
 import dev.saseq.services.EmojiService;
 import dev.saseq.services.ForumService;
 import dev.saseq.services.InviteService;
@@ -1093,6 +1095,26 @@ class McpAccessPolicyTest {
     }
 
     @Test
+    void newWritesRequireIndividualGrantsAndRejectCrossGuildTargets() {
+        JDA jda = mock(JDA.class);
+        stubChannel(jda, CHANNEL, ALLOWED_GUILD);
+        stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
+        AtomicInteger called = new AtomicInteger();
+        String schema = "{\"type\":\"object\",\"properties\":{\"channelId\":{\"type\":\"string\"},"
+                + "\"messageId\":{\"type\":\"string\"}},\"required\":[\"channelId\",\"messageId\"]}";
+        ToolCallbackProvider provider = ToolCallbackProvider.from(countingCallback("pin_message", schema, called));
+        assertThat(policy(jda, ALLOWED_GUILD, "", "").apply(provider).getToolCallbacks()).isEmpty();
+
+        ToolCallback pin = only(policy(jda, ALLOWED_GUILD, "pin_message", "").apply(provider));
+        String args = "{\"channelId\":\"%s\",\"messageId\":\"345678901234567890\"}";
+        assertThatThrownBy(() -> pin.call(args.formatted(OTHER_CHANNEL)))
+                .hasMessageContaining("outside the allowed guild scope");
+        assertThat(called.get()).isZero();
+        assertThat(pin.call(args.formatted(CHANNEL))).isEqualTo("called");
+        assertThat(called.get()).isEqualTo(1);
+    }
+
+    @Test
     void realToolSurfaceRequiresExplicitGuildScopeReview() {
         ToolCallbackProvider realTools = realToolProvider();
         assertThat(McpAccessPolicy.reviewedToolNames())
@@ -1108,31 +1130,31 @@ class McpAccessPolicyTest {
         assertThat(Arrays.stream(scoped.getToolCallbacks())
                 .map(callback -> callback.getToolDefinition().name()).sorted().toList())
                 .containsExactly(
-                        "add_reaction", "assign_role", "ban_member",
-                        "cancel_guild_scheduled_event_occurrence", "create_category",
-                        "create_emoji", "create_forum_channel", "create_forum_post",
-                        "create_guild_scheduled_event", "create_role",
-                        "create_stage_channel", "create_text_channel", "create_voice_channel",
-                        "delete_category", "delete_channel",
-                        "delete_channel_permission_overwrite", "delete_emoji",
-                        "delete_guild_scheduled_event", "delete_message", "delete_role",
-                        "disconnect_member", "edit_category", "edit_emoji",
-                        "edit_forum_channel", "edit_guild_scheduled_event", "edit_message",
-                        "edit_role", "edit_text_channel", "edit_voice_channel", "find_category",
-                        "find_channel", "get_attachment", "get_bans", "get_bot_info", "get_channel_info",
-                        "get_emoji_details", "get_forum_channel_info",
-                        "get_guild_scheduled_event_users", "get_member_by_id", "get_message", "get_message_replies",
-                        "get_server_info", "get_thread_info", "get_user_id_by_name", "kick_member",
-                        "list_active_threads", "list_channel_permission_overwrites",
-                        "list_channels", "list_channels_in_category", "list_emojis",
-                        "list_forum_channels", "list_forum_posts", "list_forum_tags",
-                        "list_guild_scheduled_events", "list_roles", "list_threads",
-                        "modify_forum_post", "modify_voice_state", "move_channel",
-                        "move_member", "read_messages", "remove_reaction", "remove_role",
-                        "remove_timeout", "search_members", "search_messages", "send_message",
-                        "set_nickname", "timeout_member",
-                        "unban_member", "upsert_member_channel_permissions",
-                        "upsert_role_channel_permissions");
+                        "add_reaction", "assign_role", "ban_member", "cancel_guild_scheduled_event_occurrence",
+                        "create_category", "create_emoji", "create_forum_channel", "create_forum_post",
+                        "create_guild_scheduled_event", "create_role", "create_stage_channel", "create_text_channel",
+                        "create_voice_channel", "delete_category", "delete_channel", "delete_channel_permission_overwrite",
+                        "delete_emoji", "delete_guild_scheduled_event", "delete_message", "delete_role",
+                        "disconnect_member", "edit_category", "edit_emoji", "edit_forum_channel",
+                        "edit_guild_scheduled_event", "edit_message", "edit_role", "edit_text_channel",
+                        "edit_voice_channel", "find_category", "find_channel", "get_attachment",
+                        "get_automod_rule", "get_bans", "get_bot_info", "get_channel_info",
+                        "get_channel_member_permissions", "get_channel_role_permissions", "get_channel_webhook", "get_emoji_details",
+                        "get_forum_channel_info", "get_guild_application_command", "get_guild_onboarding", "get_guild_scheduled_event",
+                        "get_guild_scheduled_event_users", "get_guild_soundboard_sound", "get_guild_sticker", "get_guild_vanity_invite",
+                        "get_guild_welcome_screen", "get_member_by_id", "get_message", "get_message_poll",
+                        "get_message_replies", "get_server_info", "get_stage_instance", "get_thread_info",
+                        "get_user_id_by_name", "kick_member", "list_active_threads", "list_automod_rules",
+                        "list_channel_permission_overwrites", "list_channels", "list_channels_in_category", "list_emojis",
+                        "list_forum_channels", "list_forum_posts", "list_forum_tags", "list_guild_application_commands",
+                        "list_guild_audit_log", "list_guild_integrations", "list_guild_members", "list_guild_scheduled_event_occurrence_users",
+                        "list_guild_scheduled_events",
+                        "list_guild_soundboard_sounds", "list_guild_stickers", "list_message_reaction_users", "list_pinned_messages",
+                        "list_poll_voters", "list_roles", "list_thread_members", "list_threads",
+                        "modify_forum_post", "modify_voice_state", "move_channel", "move_member",
+                        "read_messages", "remove_reaction", "remove_role", "remove_timeout",
+                        "search_members", "search_messages", "send_message", "set_nickname",
+                        "timeout_member", "unban_member", "upsert_member_channel_permissions", "upsert_role_channel_permissions");
     }
 
     private static ToolCallbackProvider realToolProvider() {
@@ -1142,7 +1164,8 @@ class McpAccessPolicyTest {
                 mock(ThreadService.class), mock(RoleService.class), mock(ModerationService.class),
                 mock(VoiceChannelService.class), mock(ScheduledEventService.class),
                 mock(InviteService.class), mock(ChannelPermissionService.class),
-                mock(EmojiService.class), mock(ForumService.class)).build();
+                mock(EmojiService.class), mock(ForumService.class), mock(GuildOperationsService.class),
+                mock(ApplicationCommandService.class)).build();
     }
 
     private static McpAccessPolicy policy(JDA jda, String guilds, String tools,
