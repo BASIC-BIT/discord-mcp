@@ -804,6 +804,19 @@ class MessageServiceTest {
                 """, null, null)).hasMessage("Forwarding requires DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true");
     }
 
+    @Test
+    void forwardingChecksReadAccessEvenWhenMessageContentIsEnabled() {
+        stubChannel();
+        when(jda.getGatewayIntents()).thenReturn(EnumSet.of(GatewayIntent.MESSAGE_CONTENT));
+        McpAccessPolicy policy = mock(McpAccessPolicy.class);
+        doThrow(new SecurityException("Forwarding denied")).when(policy).requireForwardAccess();
+        var service = new MessageService(jda, policy);
+        assertThatThrownBy(() -> service.sendMessage(CHANNEL_ID, null, """
+                {"message_reference":{"type":1,"channel_id":"345678901234567890","message_id":"456789012345678901"}}
+                """, null, null)).isInstanceOf(SecurityException.class);
+        verify(policy).requireForwardAccess();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"2", "true", "\"01\""})
     void rejectsUnsupportedMessageReferenceTypes(String type) {

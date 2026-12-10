@@ -34,7 +34,7 @@ import java.util.stream.Stream;
  * Optional deployment guardrails for the generic Discord tool surface.
  *
  * <p>This class filters tool exports, validates configured guild targets, and enforces explicit
- * grants for combined send-and-publish calls. Approval workflows and
+ * grants for message forwarding and combined send-and-publish calls. Approval workflows and
  * operator roles belong in the MCP client. Adding or changing a tool requires an entry in
  * {@code REVIEWED_ARGUMENTS}; see the tool-surface pinning test.</p>
  */
@@ -327,6 +327,12 @@ public final class McpAccessPolicy {
     public void requirePublishAccess() {
         if (!allowedTools.contains("publish_message")) {
             throw new SecurityException("Crossposting requires publish_message in DISCORD_MCP_ALLOWED_TOOLS");
+        }
+    }
+
+    public void requireForwardAccess() {
+        if (!allowedTools.isEmpty() && !allowedTools.contains("get_message")) {
+            throw new SecurityException("Forwarding requires get_message in DISCORD_MCP_ALLOWED_TOOLS");
         }
     }
 

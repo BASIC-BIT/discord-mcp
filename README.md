@@ -286,7 +286,8 @@ those previously accepted values now fail startup.
 message channels as text. Payload calls return a JSON receipt with the message ID, flags, and the
 bot's own message content. Reply and forward receipts omit the source message body.
 To forward a message with `send_message`, enable `DISCORD_MCP_ENABLE_MESSAGE_CONTENT` and the
-Message Content Intent in Discord. A forward copies the original message into the destination.
+Message Content Intent in Discord. If using a tool allowlist, include `get_message` as well.
+A forward copies the original message into the destination.
 Payloads support Discord components and creation fields such as `tts`. Interactive buttons with
 a `custom_id` require a bot interaction handler. Payload edits and embed patches require a
 message authored by this bot.

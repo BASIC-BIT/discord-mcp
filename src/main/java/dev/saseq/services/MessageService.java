@@ -121,9 +121,7 @@ public class MessageService {
      * @return A confirmation message with a link to the sent message.
      */
     @Tool(name = "send_message", description = "Send a message using text or a Discord JSON payload. "
-            + "Payload sends return the created message as JSON. With crosspost enabled, returns the "
-            + "message ID and publication status. If publication is unconfirmed or temporarily failed, "
-            + "retry it with publish_message for that ID.")
+            + "Payload sends return the created message as JSON.")
     public String sendMessage(@ToolParam(description = "Discord channel ID") String channelId,
                               @ToolParam(description = "Message content for a text-only send",
                                       required = false) String message,
@@ -134,7 +132,9 @@ public class MessageService {
                                       + "and optional contentType. Requires payloadJson.",
                                       required = false) String filesJson,
                               @ToolParam(description = "Publish to followers after sending to an announcement "
-                                      + "channel. Defaults to false and requires publish_message access.",
+                                      + "channel. Defaults to false and requires publish_message access. Returns the "
+                                      + "message ID and publication status. Retry unconfirmed or temporarily failed "
+                                      + "publication with publish_message for that ID.",
                                       required = false) Boolean crosspost) {
         if (channelId == null || channelId.isEmpty()) {
             throw new IllegalArgumentException("channelId cannot be null");
@@ -582,6 +582,7 @@ public class MessageService {
             if (!jda.getGatewayIntents().contains(GatewayIntent.MESSAGE_CONTENT)) {
                 throw new IllegalArgumentException("Forwarding requires DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true");
             }
+            accessPolicy.requireForwardAccess();
         }
         if (reference.get("channel_id") != null) {
             String sourceId = DiscordSnowflake.canonicalize(reference.get("channel_id").toString());

@@ -518,6 +518,15 @@ class McpAccessPolicyTest {
     }
 
     @Test
+    void forwardingRespectsTheReadToolAllowlist() {
+        JDA jda = mock(JDA.class);
+        assertThatThrownBy(() -> policy(jda, ALLOWED_GUILD, "send_message", "").requireForwardAccess())
+                .isInstanceOf(SecurityException.class).hasMessageContaining("get_message");
+        policy(jda, ALLOWED_GUILD, "send_message,get_message", "").requireForwardAccess();
+        policy(jda, ALLOWED_GUILD, "", "").requireForwardAccess();
+    }
+
+    @Test
     void filesystemToolsRequireExplicitOptInWhenGuildScoped() {
         ToolCallback sendFile = callback("send_file",
                 schema("channelId", "fileData", "fileName"), new AtomicReference<>());
@@ -1028,6 +1037,10 @@ class McpAccessPolicyTest {
                         .collect(Collectors.toSet()));
         ToolCallbackProvider scoped = policy(mock(JDA.class), ALLOWED_GUILD, "", "")
                 .apply(realTools);
+        var sendDefinition = Arrays.stream(scoped.getToolCallbacks()).map(ToolCallback::getToolDefinition)
+                .filter(definition -> definition.name().equals("send_message")).findFirst().orElseThrow();
+        assertThat(sendDefinition.description()).doesNotContain("crosspost", "publish_message");
+        assertThat(sendDefinition.inputSchema()).doesNotContain("\"crosspost\"");
         assertThat(Arrays.stream(scoped.getToolCallbacks())
                 .map(callback -> callback.getToolDefinition().name()).sorted().toList())
                 .containsExactly(
