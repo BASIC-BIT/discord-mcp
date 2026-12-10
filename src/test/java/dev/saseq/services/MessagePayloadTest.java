@@ -123,7 +123,7 @@ class MessagePayloadTest {
                 .hasMessage("Discord accepts at most ten files per message");
         String tooLarge = " ".repeat(McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS + 1);
         assertThatThrownBy(() -> create("{}", tooLarge))
-                .hasMessage("filesJson exceeds the 19,000,000-character inline upload limit");
+                .hasMessage("filesJson exceeds the inline upload limit of 2800000 characters");
     }
 
     private static RequestBody create(String payload, String files) {

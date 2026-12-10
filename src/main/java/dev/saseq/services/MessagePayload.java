@@ -85,7 +85,8 @@ final class MessagePayload {
 
     private static RequestBody multipart(RequestBody json, String filesJson, Object attachments) {
         if (filesJson.length() > McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS) {
-            throw new IllegalArgumentException("filesJson exceeds the 19,000,000-character inline upload limit");
+            throw new IllegalArgumentException("filesJson exceeds the inline upload limit of "
+                    + McpAccessPolicy.MAX_MESSAGE_FILES_JSON_CHARACTERS + " characters");
         }
         List<Map<String, Object>> files = parse(filesJson, "filesJson must be a valid JSON array of uploads",
                 new TypeReference<List<Map<String, Object>>>() {});

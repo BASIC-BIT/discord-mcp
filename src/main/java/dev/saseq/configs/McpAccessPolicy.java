@@ -48,8 +48,8 @@ public final class McpAccessPolicy {
     // prefix and encoding variance without allowing multi-megabyte strings the delegate rejects.
     static final int MAX_EMOJI_PAYLOAD_CHARACTERS = 512_000;
     public static final int MAX_MESSAGE_PAYLOAD_CHARACTERS = 1024 * 1024;
-    // Leave room below the stdio decoder's 20-million-character string limit.
-    public static final int MAX_MESSAGE_FILES_JSON_CHARACTERS = 19_000_000;
+    // About 2 MiB decoded. The transport, argument parser, and multipart builder all buffer input.
+    public static final int MAX_MESSAGE_FILES_JSON_CHARACTERS = 2_800_000;
     static final int MAX_ORDINARY_ARGUMENT_STRING_CHARACTERS = 16_384;
     static final long MAX_ORDINARY_ARGUMENT_DOCUMENT_CHARACTERS = 1_000_000L;
     private static final int MAX_UNDECLARED_ARGUMENTS_REPORTED = 8;
@@ -389,6 +389,10 @@ public final class McpAccessPolicy {
                 .sorted()
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         System.err.println("Discord guild scope exported tools: " + exported);
+        if (!exported.contains("send_file") && (exported.contains("send_message") || exported.contains("edit_message"))) {
+            System.err.println("Discord message tools include bounded inline uploads. "
+                    + "Uploads from host paths or URLs require send_file.");
+        }
         return ToolCallbackProvider.from(scoped);
     }
 

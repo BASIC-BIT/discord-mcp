@@ -294,11 +294,10 @@ message authored by this bot.
 
 In an edit, omitted fields are kept and supplied arrays replace the corresponding lists. Use
 `embedIndex` and `embedPatchJson` to change one embed and keep its siblings. The connector caps
-`payloadJson` at 1,048,576 characters and `filesJson` at 19,000,000 characters, which allows
-about 13.5 MiB of inline file data after base64 encoding. This fits below the default stdio
-decoder limit and Discord's [25 MiB request limit](https://docs.discord.com/developers/resources/message#create-message).
-Inline uploads are buffered in memory and included with access to the message tools. The standalone
-`send_file` tool can also upload from an approved local path or URL where configured.
+`payloadJson` at 1,048,576 characters and `filesJson` at 2,800,000 characters, including base64
+and file metadata. That leaves room for about 2 MiB of inline file data per message. The cap
+limits memory use because inline uploads are buffered. Larger uploads can use `send_file` with
+an approved local path or URL where configured.
 
 For announcement channels, `send_message` with `crosspost: true` returns the created message ID
 and a separate publication status. If publication fails or is unconfirmed, retry with
