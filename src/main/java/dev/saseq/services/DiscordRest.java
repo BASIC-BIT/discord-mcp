@@ -22,6 +22,14 @@ final class DiscordRest {
         return size;
     }
 
+    static String resolveGuildId(String guildId, String defaultGuildId) {
+        String target = guildId == null || guildId.isBlank() ? defaultGuildId : guildId;
+        if (!DiscordSnowflake.isValid(target)) {
+            throw new IllegalArgumentException("Provide guildId as a Discord snowflake or configure DISCORD_GUILD_ID");
+        }
+        return DiscordSnowflake.canonicalize(target);
+    }
+
     static Route.CompiledRoute route(Method method, String path, String... ids) {
         String[] validated = Arrays.stream(ids).map(DiscordSnowflake::canonicalize).toArray(String[]::new);
         return Route.custom(method, path).compile(validated);

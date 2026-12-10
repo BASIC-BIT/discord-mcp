@@ -131,7 +131,7 @@ class DiscordParityToolsTest {
         try (var transport = new OccurrenceTransport()) {
             var service = new GuildOperationsService(transport.jda, GUILD);
             assertThatThrownBy(() -> service.createGuildSoundboardSound(null, "Sound", "audio/ogg",
-                    "A".repeat(GuildOperationsService.MAX_INLINE_MEDIA_BASE64_CHARACTERS + 1), null))
+                    "A".repeat(GuildOperationsService.MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS + 1), null))
                     .hasMessageContaining("512 KiB");
             assertThatThrownBy(() -> service.createGuildSticker(null, "Sticker", "", "wave", "a.png", "%%%%"))
                     .isInstanceOf(IllegalArgumentException.class)
@@ -227,6 +227,49 @@ class DiscordParityToolsTest {
                     .hasMessageContaining("Request fewer results");
             assertThatThrownBy(() -> service.getGuildOnboarding(null))
                     .hasMessage("Discord response exceeded the 256,000-character limit.");
+        }
+    }
+
+    @Test
+    void pollReadbackSerializesAnswerIdsTextAndVotes() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var channel = mock(net.dv8tion.jda.api.entities.channel.concrete.TextChannel.class);
+        var message = mock(net.dv8tion.jda.api.entities.Message.class);
+        var action = mock(net.dv8tion.jda.api.requests.RestAction.class);
+        var poll = mock(net.dv8tion.jda.api.entities.messages.MessagePoll.class);
+        when(jda.getTextChannelById(GUILD)).thenReturn(channel);
+        doReturn(action).when(channel).retrieveMessageById(TARGET);
+        when(action.complete()).thenReturn(message);
+        when(message.getPoll()).thenReturn(poll);
+        var question = new net.dv8tion.jda.api.entities.messages.MessagePoll.Question("Which date?", null);
+        var answer = new net.dv8tion.jda.api.entities.messages.MessagePoll.Answer(2L, "Friday", null, 3, false);
+        when(poll.getQuestion()).thenReturn(question);
+        when(poll.getAnswers()).thenReturn(java.util.List.of(answer));
+
+        var service = new MessageService(jda, mock(dev.saseq.configs.McpAccessPolicy.class));
+        var result = DataObject.fromJson(service.getMessagePoll(GUILD, TARGET));
+        assertThat(result.getString("question")).isEqualTo("Which date?");
+        DataObject first = result.getArray("answers").getObject(0);
+        assertThat(first.getLong("id")).isEqualTo(2);
+        assertThat(first.getString("text")).isEqualTo("Friday");
+        assertThat(first.getInt("votes")).isEqualTo(3);
+        assertThatThrownBy(() -> service.clearMessageReactions(GUILD, TARGET, " "))
+                .hasMessageContaining("Omit it to clear all reactions");
+        org.mockito.Mockito.verify(channel, org.mockito.Mockito.never()).clearReactionsById(TARGET);
+    }
+
+    @Test
+    void audioDataUriIsAcceptedAndMissingGuildNamesTheArgument() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, "");
+            assertThatThrownBy(() -> service.listGuildMembers(null, null, null))
+                    .hasMessageContaining("guildId");
+            assertThat(transport.requests).isEmpty();
+            transport.replies.add("{}");
+            service.createGuildSoundboardSound(GUILD, "Test sound", "audio/ogg",
+                    "data:audio/ogg;base64,AAAA", null);
+            assertThat(DataObject.fromJson(transport.bodies.get(0)).getString("sound"))
+                    .isEqualTo("data:audio/ogg;base64,AAAA");
         }
     }
 

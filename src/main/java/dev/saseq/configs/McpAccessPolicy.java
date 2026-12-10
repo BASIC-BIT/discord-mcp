@@ -110,8 +110,8 @@ public final class McpAccessPolicy {
             "string", "number", "integer", "boolean");
     private static final Map<String, Integer> LARGE_PAYLOAD_ARGUMENT_LIMITS = Map.of(
             "create_emoji.image", MAX_EMOJI_PAYLOAD_CHARACTERS,
-            "create_guild_soundboard_sound.audioData", GuildOperationsService.MAX_INLINE_MEDIA_BASE64_CHARACTERS,
-            "create_guild_sticker.fileData", GuildOperationsService.MAX_INLINE_MEDIA_BASE64_CHARACTERS,
+            "create_guild_soundboard_sound.audioData", GuildOperationsService.MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS,
+            "create_guild_sticker.fileData", GuildOperationsService.MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS,
             "send_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,
             "send_message.filesJson", MAX_MESSAGE_FILES_JSON_CHARACTERS,
             "edit_message.payloadJson", MAX_MESSAGE_PAYLOAD_CHARACTERS,

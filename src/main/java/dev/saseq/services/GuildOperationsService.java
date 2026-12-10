@@ -25,7 +25,8 @@ public class GuildOperationsService {
     private static final String STICKERS = "guilds/{guild_id}/stickers";
     private static final String STICKER = STICKERS + "/{sticker_id}";
     private static final int MAX_INLINE_MEDIA_BYTES = 512 * 1024;
-    public static final int MAX_INLINE_MEDIA_BASE64_CHARACTERS = 4 * ((MAX_INLINE_MEDIA_BYTES + 2) / 3);
+    private static final int MAX_INLINE_MEDIA_BASE64_CHARACTERS = 4 * ((MAX_INLINE_MEDIA_BYTES + 2) / 3);
+    public static final int MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS = MAX_INLINE_MEDIA_BASE64_CHARACTERS + 64;
     private static final String SOUND = "guilds/{guild_id}/soundboard-sounds/{sound_id}";
     private final JDA jda;
     private final String defaultGuildId;
@@ -190,12 +191,12 @@ public class GuildOperationsService {
             @ToolParam(description = "Sticker description, or an empty string") String description,
             @ToolParam(description = "Related emoji or comma-separated tags") String tags,
             @ToolParam(description = "Filename with a .png, .apng, .gif, or .json extension") String fileName,
-            @ToolParam(description = "Base64 file bytes, at most 512 KiB decoded") String fileData) {
+            @ToolParam(description = "Base64 file bytes or base64 data URI, at most 512 KiB decoded") String fileData) {
         String target = getGuildId(guildId);
         if (fileName == null || !fileName.matches("[A-Za-z0-9_\\-]{1,96}\\.(png|apng|gif|json)")) {
             throw new IllegalArgumentException("Use a plain sticker filename with a supported extension");
         }
-        byte[] bytes = decodeMedia(fileData);
+        byte[] bytes = decodeMedia(fileData, "fileData");
         var guild = jda.getGuildById(target);
         if (guild == null) {
             throw new IllegalArgumentException("Discord server not found");
@@ -209,12 +210,12 @@ public class GuildOperationsService {
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Sound name") String name,
             @ToolParam(description = "Audio media type: audio/mpeg or audio/ogg") String mediaType,
-            @ToolParam(description = "Base64 audio, up to 512 KiB decoded") String audioData,
+            @ToolParam(description = "Base64 audio or base64 data URI, up to 512 KiB decoded") String audioData,
             @ToolParam(description = "Volume from 0 to 1 (default 1)", required = false) Double volume) {
         if (!"audio/mpeg".equals(mediaType) && !"audio/ogg".equals(mediaType)) {
             throw new IllegalArgumentException("mediaType must be audio/mpeg or audio/ogg");
         }
-        byte[] bytes = decodeMedia(audioData);
+        byte[] bytes = decodeMedia(audioData, "audioData");
         DataObject body = DataObject.empty().put("name", name)
                 .put("sound", "data:" + mediaType + ";base64," + Base64.getEncoder().encodeToString(bytes));
         if (volume != null) body.put("volume", soundVolume(volume));
@@ -228,19 +229,36 @@ public class GuildOperationsService {
         return volume;
     }
 
-    private static byte[] decodeMedia(String fileData) {
-        if (fileData == null || fileData.length() > MAX_INLINE_MEDIA_BASE64_CHARACTERS) {
-            throw new IllegalArgumentException("File must be base64 and at most 512 KiB");
+    private static byte[] decodeMedia(String argument, String field) {
+        String limitMessage = field + " must contain nonempty base64 data of at most 512 KiB decoded";
+        if (argument == null || argument.length() > MAX_INLINE_MEDIA_ARGUMENT_CHARACTERS) {
+            throw new IllegalArgumentException(limitMessage);
         }
-        byte[] bytes = Base64.getDecoder().decode(fileData);
-        if (bytes.length == 0 || bytes.length > MAX_INLINE_MEDIA_BYTES) {
-            throw new IllegalArgumentException("File must be nonempty and at most 512 KiB");
+        String data = argument.strip();
+        if (data.startsWith("data:")) {
+            int comma = data.indexOf(',');
+            if (comma < 0 || !data.substring(0, comma).matches("data:[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+;base64")) {
+                throw new IllegalArgumentException(field + " must be raw base64 or a base64 data URI");
+            }
+            data = data.substring(comma + 1);
+        }
+        if (data.isEmpty() || data.length() > MAX_INLINE_MEDIA_BASE64_CHARACTERS) {
+            throw new IllegalArgumentException(limitMessage);
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(data);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException(field + " must be raw base64 or a base64 data URI", error);
+        }
+        if (bytes.length > MAX_INLINE_MEDIA_BYTES) {
+            throw new IllegalArgumentException(limitMessage);
         }
         return bytes;
     }
 
     private String getGuildId(String guildId) {
-        return DiscordSnowflake.canonicalize(guildId == null || guildId.isBlank() ? defaultGuildId : guildId);
+        return DiscordRest.resolveGuildId(guildId, defaultGuildId);
     }
 
     private String request(Method method, String path, DataObject body, String... ids) {

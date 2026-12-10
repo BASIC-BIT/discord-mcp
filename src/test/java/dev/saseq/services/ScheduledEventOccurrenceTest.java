@@ -565,6 +565,33 @@ class ScheduledEventOccurrenceTest {
         }
     }
 
+    @Test
+    void removesAnOffRuleExceptionWithoutClaimingThatTheDateWasRestored() {
+        try (var transport = new OccurrenceTransport()) {
+            String guildId = "123456789012345678";
+            String eventId = "234567890123456789";
+            Guild guild = mock(Guild.class);
+            when(guild.getId()).thenReturn(guildId);
+            doReturn(guild).when(transport.jda).getGuildById(guildId);
+            var service = new ScheduledEventService(transport.jda);
+            String changedAnchor = "2090-01-03T20:00:00Z";
+            var prior = DataObject.fromJson(series(exception(true, null)).replace(ANCHOR, changedAnchor))
+                    .put("id", eventId).put("guild_id", guildId);
+            prior.getArray("guild_scheduled_event_exceptions").getObject(0).put("event_id", eventId);
+            var cleared = DataObject.fromJson(series("[]").replace(ANCHOR, changedAnchor))
+                    .put("id", eventId).put("guild_id", guildId);
+            transport.replies.add(prior.toString());
+            transport.replies.add("{}");
+            transport.replies.add(cleared.toString());
+
+            var result = DataObject.fromJson(service.restoreScheduledEventOccurrence(guildId, eventId, TARGET));
+            assertThat(result.getString("status")).isEqualTo("override_removed");
+            assertThat(result.getString("effectiveScheduledStartTime", null)).isNull();
+            assertThat(result.getBoolean("seriesConfirmedUnchanged")).isTrue();
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "DELETE", "GET");
+        }
+    }
+
     private ScheduledEventService service(OccurrenceTransport transport) {
         Guild guild = mock(Guild.class);
         when(guild.getId()).thenReturn("123");

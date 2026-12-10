@@ -1,5 +1,7 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
+
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.IncomingWebhookClient;
 import net.dv8tion.jda.api.entities.Message;
@@ -147,12 +149,16 @@ public class WebhookService {
     }
 
     private Webhook requireWebhook(String channelId, String webhookId) {
-        var channel = jda.getGuildChannelById(channelId);
+        if (!DiscordSnowflake.isValid(channelId) || !DiscordSnowflake.isValid(webhookId)) {
+            throw new IllegalArgumentException("channelId and webhookId must be Discord snowflakes");
+        }
+        String targetWebhook = DiscordSnowflake.canonicalize(webhookId);
+        var channel = jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId));
         if (!(channel instanceof IWebhookContainer container)) {
             throw new IllegalArgumentException("Channel not found or it cannot contain webhooks");
         }
         return container.retrieveWebhooks().complete().stream()
-                .filter(webhook -> webhook.getId().equals(webhookId))
+                .filter(webhook -> webhook.getId().equals(targetWebhook))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Webhook not found in the channel"));
     }
 

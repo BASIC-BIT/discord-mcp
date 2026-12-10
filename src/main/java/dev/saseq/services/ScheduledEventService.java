@@ -1757,7 +1757,7 @@ public class ScheduledEventService {
     }
 
     @Tool(name = "restore_guild_scheduled_event_occurrence",
-            description = "Remove a future occurrence's cancellation or time override so it runs on the current recurrence schedule")
+            description = "Remove a future occurrence exception. If its original date still matches the weekly rule, it returns to that date.")
     public String restoreScheduledEventOccurrence(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Recurring scheduled event ID") String eventId,
@@ -1769,9 +1769,9 @@ public class ScheduledEventService {
         if (rule == null || event.getInt("status", -1) != 1 || !original.isAfter(Instant.now())) {
             throw new IllegalArgumentException("The date must be future and the series must be scheduled");
         }
-        validateWeeklyOccurrence(rule, original);
         DataObject exception = findOccurrenceException(event, original);
         if (exception == null) {
+            validateWeeklyOccurrence(rule, original);
             return occurrenceChangeReceipt("unchanged", event, original, original,
                     effectiveOccurrenceEnd(event, null, original), rule, null);
         }
@@ -1801,8 +1801,23 @@ public class ScheduledEventService {
         if (remaining != null) {
             throw new IllegalStateException("Discord readback still shows an exception for this occurrence", writeFailure);
         }
+        boolean returnsToSchedule = followsWeeklyRule(RecurrenceRule.of(readback), original);
+        if (!returnsToSchedule) {
+            return occurrenceChangeReceipt("override_removed", readback, original, null, null, rule, writeFailure);
+        }
         return occurrenceChangeReceipt("restored", readback, original, original,
                 effectiveOccurrenceEnd(readback, null, original), rule, writeFailure);
+    }
+
+    private boolean followsWeeklyRule(DataObject rule, Instant start) {
+        if (rule == null) {
+            return false;
+        }
+        try {
+            return weeklyOccurrences(rule).contains(start);
+        } catch (IllegalArgumentException unsupportedRule) {
+            return false;
+        }
     }
 
     private Instant occurrenceTime(String timestamp) {
@@ -1833,7 +1848,7 @@ public class ScheduledEventService {
                                            Instant end, DataObject oldRule, RuntimeException writeFailure) {
         DataObject receipt = DataObject.empty().put("status", status).put("eventId", event.getString("id"))
                 .put("originalScheduledStartTime", original.toString())
-                .put("effectiveScheduledStartTime", start.toString())
+                .put("effectiveScheduledStartTime", start == null ? null : start.toString())
                 .put("effectiveScheduledEndTime", end == null ? null : end.toString())
                 .put("seriesConfirmedUnchanged", event.getInt("status", -1) == 1
                         && event.isType("recurrence_rule", DataType.OBJECT)

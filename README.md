@@ -961,7 +961,7 @@ A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/dis
 - [`remove_thread_member`](): Remove a member from a thread
 - [`rename_channel_webhook`](): Rename a webhook in a specific channel
 - [`reschedule_guild_scheduled_event_occurrence`](): Move one future occurrence without changing the series. Use the original start from the occurrence lookup
-- [`restore_guild_scheduled_event_occurrence`](): Remove a future occurrence's cancellation or time override so it runs on the current recurrence schedule
+- [`restore_guild_scheduled_event_occurrence`](): Remove a future occurrence exception, restoring its original date when it still matches the weekly rule
 - [`send_soundboard_sound`](): Play a built-in sound or a sound from the destination voice channel's server
 - [`start_stage_instance`](): Open a live session in a Stage channel
 - [`unpin_message`](): Remove a message from channel pins

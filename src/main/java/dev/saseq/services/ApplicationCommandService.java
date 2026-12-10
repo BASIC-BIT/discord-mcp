@@ -1,6 +1,5 @@
 package dev.saseq.services;
 
-import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.requests.Method;
 import net.dv8tion.jda.api.utils.data.DataObject;
@@ -99,7 +98,7 @@ public class ApplicationCommandService {
     }
 
     private String getGuildId(String guildId) {
-        return DiscordSnowflake.canonicalize(guildId == null || guildId.isBlank() ? defaultGuildId : guildId);
+        return DiscordRest.resolveGuildId(guildId, defaultGuildId);
     }
 
     private String request(Method method, String path, DataObject body, String... ids) {

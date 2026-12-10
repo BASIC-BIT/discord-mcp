@@ -1741,12 +1741,15 @@ public class MessageService {
         if (poll == null) {
             throw new IllegalArgumentException("Message does not contain a poll");
         }
+        DataArray answers = DataArray.empty();
+        for (var answer : poll.getAnswers()) {
+            answers.add(DataObject.empty().put("id", answer.getId()).put("text", answer.getText())
+                    .put("votes", answer.getVotes()));
+        }
         return DataObject.empty()
                 .put("question", poll.getQuestion().getText())
                 .put("finalized", poll.isFinalizedVotes())
-                .put("answers", poll.getAnswers().stream().map(answer -> DataObject.empty()
-                        .put("id", answer.getId()).put("text", answer.getText())
-                        .put("votes", answer.getVotes())).toList())
+                .put("answers", answers)
                 .toString();
     }
 
@@ -1785,6 +1788,9 @@ public class MessageService {
         if (emoji == null) {
             channel.clearReactionsById(messageId).complete();
         } else {
+            if (emoji.isBlank()) {
+                throw new IllegalArgumentException("emoji must identify a reaction. Omit it to clear all reactions.");
+            }
             channel.clearReactionsById(messageId, Emoji.fromFormatted(emoji)).complete();
         }
         return "Cleared reactions on message " + messageId;
