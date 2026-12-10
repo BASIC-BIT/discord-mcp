@@ -554,6 +554,8 @@ public final class McpAccessPolicy {
                             ? ", which broadcasts content to servers outside the allowed guild scope"
                             : CREDENTIAL_TOOLS.contains(toolName)
                             ? ", which can return a durable access credential"
+                            : "list_guild_audit_log".equals(toolName)
+                            ? ", which returns moderation history"
                             : ""));
         }
         SchemaProperties schema;

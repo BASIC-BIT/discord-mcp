@@ -26,4 +26,5 @@ Verify each new tool's declared arguments through the access-policy inventory. E
 References
 
 - [Discord OpenAPI spec](https://github.com/discord/discord-api-spec)
+- [Pinned preview spec for the occurrence attendee route](https://github.com/discord/discord-api-spec/blob/654230017d4f5ee3e6a59a769ffc40cf61001e3f/specs/openapi_preview.json). Find `list_guild_scheduled_event_exception_users` for the path under the event and occurrence IDs.
 - [Discord API reference](https://docs.discord.com/developers/reference)

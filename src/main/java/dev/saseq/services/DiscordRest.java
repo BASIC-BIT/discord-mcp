@@ -30,8 +30,15 @@ final class DiscordRest {
     static String request(JDA jda, Route.CompiledRoute route, DataObject body) {
         String result = new RestActionImpl<String>(jda, route, body,
                 (response, request) -> response.code == 204 ? "" : response.getString()).complete();
-        if (result == null || result.length() > MAX_RESPONSE_CHARACTERS) {
-            throw new IllegalStateException("Discord response unavailable or too large. For a paginated read, request fewer results.");
+        if (result == null) {
+            throw new IllegalStateException("Discord response unavailable");
+        }
+        if (result.length() > MAX_RESPONSE_CHARACTERS) {
+            String path = route.getCompiledRoute();
+            String advice = path.contains("?limit=") || path.contains("&limit=")
+                    ? " Request fewer results."
+                    : route.getMethod() == Method.GET ? "" : " Verify the resulting state before retrying the write.";
+            throw new IllegalStateException("Discord response exceeded the 256,000-character limit." + advice);
         }
         return result;
     }

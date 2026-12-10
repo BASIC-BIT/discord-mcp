@@ -148,7 +148,7 @@ public class GuildOperationsService {
             @ToolParam(description = "New description", required = false) String description,
             @ToolParam(description = "New tags (comma-separated)", required = false) String tags) {
         DataObject body = DataObject.empty();
-        if (name != null) body.put("name", name);
+        if (name != null && !name.isBlank()) body.put("name", name);
         if (description != null) body.put("description", description);
         if (tags != null) body.put("tags", tags);
         if (body.keys().isEmpty()) {
@@ -250,12 +250,16 @@ public class GuildOperationsService {
     private static Route.CompiledRoute page(Route.CompiledRoute route, Integer limit,
                                              String cursorName, String cursor) {
         String size = Integer.toString(DiscordRest.pageSize(limit));
-        return cursor == null ? route.withQueryParams("limit", size)
+        return cursor == null || cursor.isBlank() ? route.withQueryParams("limit", size)
                 : route.withQueryParams("limit", size, cursorName, DiscordSnowflake.canonicalize(cursor));
     }
 
     private void requireChannel(String guildId, String channelId) {
-        GuildChannel channel = jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId));
+        String id = DiscordSnowflake.canonicalize(channelId);
+        GuildChannel channel = jda.getGuildChannelById(id);
+        if (channel == null) {
+            channel = jda.getThreadChannelById(id);
+        }
         if (channel == null || !guildId.equals(channel.getGuild().getId())) {
             throw new IllegalArgumentException("Channel is unavailable or belongs to another server: " + channelId);
         }
@@ -338,7 +342,7 @@ public class GuildOperationsService {
             @ToolParam(description = "New sound name", required = false) String name,
             @ToolParam(description = "New volume from 0 to 1", required = false) Double volume) {
         DataObject body = DataObject.empty();
-        if (name != null) body.put("name", name);
+        if (name != null && !name.isBlank()) body.put("name", name);
         if (volume != null) body.put("volume", soundVolume(volume));
         if (body.keys().isEmpty()) throw new IllegalArgumentException("Supply a name or volume");
         return request(Method.PATCH, SOUND, body, getGuildId(guildId), soundId);

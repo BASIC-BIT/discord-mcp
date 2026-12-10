@@ -508,7 +508,7 @@ class ScheduledEventOccurrenceTest {
             transport.replies.add(restored.toString());
             transport.replies.add(restored.toString());
 
-            assertThat(service.listScheduledEventOccurrenceUsers(guildId, eventId, TARGET, 3, null))
+            assertThat(service.listScheduledEventOccurrenceUsers(guildId, eventId, TARGET, 3, ""))
                     .contains("323456789012345678");
             assertThat(service.restoreScheduledEventOccurrence(guildId, eventId, TARGET))
                     .contains("restored", TARGET);
@@ -516,7 +516,7 @@ class ScheduledEventOccurrenceTest {
             assertThat(transport.requests).extracting(Request::method)
                     .containsExactly("GET", "GET", "GET", "DELETE", "GET", "GET");
             assertThat(transport.requests.get(1).url().encodedPath())
-                    .endsWith("/guilds/" + guildId + "/scheduled-events/" + eventId + "/" + EXCEPTION_ID + "/users");
+                    .isEqualTo("/api/v10/guilds/" + guildId + "/scheduled-events/" + eventId + "/" + EXCEPTION_ID + "/users");
             assertThat(transport.requests.get(1).url().queryParameter("limit")).isEqualTo("3");
             assertThat(transport.requests.get(3).url().encodedPath()).endsWith("/exceptions/" + EXCEPTION_ID);
         }
@@ -544,6 +544,24 @@ class ScheduledEventOccurrenceTest {
             assertThat(failure.getCause().getSuppressed()).hasSize(1);
             assertThat(failure.getCause().getSuppressed()[0]).hasMessageContaining("Missing Permissions");
             assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "DELETE", "GET");
+        }
+    }
+
+    @Test
+    void reportsMatchingOccurrenceReadbackWithoutClaimingAnUnconfirmedWrite() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = service(transport);
+            String moved = "2090-01-11T20:00:00Z";
+            transport.writeStatus = 403;
+            transport.replies.add(series("[]"));
+            transport.replies.add("{\"code\":50013,\"message\":\"Missing Permissions\"}");
+            transport.replies.add(series(exception(false, moved)));
+
+            var result = DataObject.fromJson(service.rescheduleScheduledEventOccurrence("123", "234", TARGET, moved, null));
+            assertThat(result.getString("effectiveScheduledStartTime")).isEqualTo(moved);
+            assertThat(result.getBoolean("writeConfirmed")).isFalse();
+            assertThat(result.getString("writeWarning")).contains("Missing Permissions");
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "POST", "GET");
         }
     }
 

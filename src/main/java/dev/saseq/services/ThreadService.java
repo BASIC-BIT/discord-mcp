@@ -1,5 +1,6 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.attribute.IThreadContainer;
@@ -230,15 +231,21 @@ public class ThreadService {
     }
 
     private ThreadChannel requireThread(String threadId) {
-        ThreadChannel thread = jda.getThreadChannelById(threadId);
+        if (!DiscordSnowflake.isValid(threadId)) {
+            throw new IllegalArgumentException("threadId must be a Discord snowflake");
+        }
+        ThreadChannel thread = jda.getThreadChannelById(DiscordSnowflake.canonicalize(threadId));
         if (thread == null) {
-            throw new IllegalArgumentException("Thread not found");
+            throw new IllegalArgumentException("Thread not found. For an archived public thread, call list_threads on its parent first.");
         }
         return thread;
     }
 
     private IThreadContainer requireThreadParent(String channelId) {
-        if (!(jda.getGuildChannelById(channelId) instanceof IThreadContainer parent)) {
+        if (!DiscordSnowflake.isValid(channelId)) {
+            throw new IllegalArgumentException("channelId must be a Discord snowflake");
+        }
+        if (!(jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId)) instanceof IThreadContainer parent)) {
             throw new IllegalArgumentException("Channel not found or it cannot contain threads");
         }
         return parent;

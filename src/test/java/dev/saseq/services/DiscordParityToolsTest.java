@@ -37,7 +37,11 @@ class DiscordParityToolsTest {
             assertThat(request.url().queryParameter("limit")).isEqualTo("25");
             assertThatThrownBy(() -> service.listPinnedMessages(GUILD, 51, null))
                     .hasMessageContaining("50 pins");
-            assertThat(transport.requests).hasSize(1);
+            assertThatThrownBy(() -> service.listPinnedMessages(GUILD, 50, "not-a-timestamp"))
+                    .hasMessageContaining("ISO 8601 pin timestamp");
+            transport.replies.add("{\"items\":[],\"has_more\":false}");
+            service.listPinnedMessages(GUILD, 50, " ");
+            assertThat(transport.requests.get(1).url().queryParameter("before")).isNull();
         }
     }
 
@@ -56,7 +60,10 @@ class DiscordParityToolsTest {
                     .hasMessageContaining("between 1 and 100");
             assertThatThrownBy(() -> service.listGuildMembers(null, 2, "../@me"))
                     .hasMessageContaining("snowflake");
-            assertThat(transport.requests).hasSize(1);
+            transport.replies.add("[]");
+            service.listGuildMembers(null, 2, "");
+            assertThat(transport.requests.get(1).url().queryParameter("after")).isNull();
+            assertThat(transport.requests).hasSize(2);
         }
     }
 
@@ -175,6 +182,52 @@ class DiscordParityToolsTest {
         assertThatThrownBy(() -> service.deleteChannelWebhook(GUILD, TARGET)).hasMessageContaining("not found in the channel");
         org.mockito.Mockito.verifyNoInteractions(other);
         org.mockito.Mockito.verifyNoInteractions(entry);
+    }
+
+    @Test
+    void automodAcceptsThreadsInTheTargetGuild() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            var thread = mock(net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel.class);
+            var guild = mock(Guild.class);
+            when(guild.getId()).thenReturn(GUILD);
+            when(thread.getGuild()).thenReturn(guild);
+            doReturn(thread).when(transport.jda).getThreadChannelById(TARGET);
+            transport.replies.add("{}");
+
+            service.createAutomodRule(null, """
+                    {"name":"Test", "trigger_type":1, "event_type":1, "exempt_channels":["%s"]}
+                    """.formatted(TARGET));
+            assertThat(transport.requests.get(0).url().encodedPath())
+                    .endsWith("/guilds/" + GUILD + "/auto-moderation/rules");
+            assertThat(DataObject.fromJson(transport.bodies.get(0)).getArray("exempt_channels").getString(0))
+                    .isEqualTo(TARGET);
+        }
+    }
+
+    @Test
+    void threadToolsReportMissingIdentifiersAndArchivedThreadCacheMisses() {
+        var service = new ThreadService(mock(net.dv8tion.jda.api.JDA.class));
+        assertThatThrownBy(() -> service.joinThread(""))
+                .hasMessageContaining("threadId");
+        assertThatThrownBy(() -> service.createThread(null, "Test", false))
+                .hasMessageContaining("channelId");
+        assertThatThrownBy(() -> service.joinThread(TARGET))
+                .hasMessageContaining("list_threads");
+    }
+
+    @Test
+    void responseLimitSuggestsSmallerPagesOnlyOnPaginatedReads() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = new GuildOperationsService(transport.jda, GUILD);
+            String large = "{\"description\":\"" + "a".repeat(256_000) + "\"}";
+            transport.replies.add(large);
+            transport.replies.add(large);
+            assertThatThrownBy(() -> service.listGuildMembers(null, 25, null))
+                    .hasMessageContaining("Request fewer results");
+            assertThatThrownBy(() -> service.getGuildOnboarding(null))
+                    .hasMessage("Discord response exceeded the 256,000-character limit.");
+        }
     }
 
     @Test

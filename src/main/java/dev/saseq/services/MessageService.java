@@ -1686,8 +1686,14 @@ public class MessageService {
         int size = DiscordRest.pageSize(limit);
         if (size > 50) throw new IllegalArgumentException("Discord returns at most 50 pins per page");
         Route.CompiledRoute route = DiscordRest.route(Method.GET, "channels/{channel_id}/messages/pins", channelId);
-        route = before == null ? route.withQueryParams("limit", Integer.toString(size))
-                : route.withQueryParams("limit", Integer.toString(size), "before", OffsetDateTime.parse(before).toInstant().toString());
+        route = route.withQueryParams("limit", Integer.toString(size));
+        if (before != null && !before.isBlank()) {
+            try {
+                route = route.withQueryParams("before", OffsetDateTime.parse(before).toInstant().toString());
+            } catch (DateTimeParseException error) {
+                throw new IllegalArgumentException("before must be an ISO 8601 pin timestamp with a time zone", error);
+            }
+        }
         DataObject response = DataObject.fromJson(DiscordRest.request(jda, route, null));
         DataArray pins = DataArray.empty();
         DataArray items = response.getArray("items");

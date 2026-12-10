@@ -1695,7 +1695,7 @@ public class ScheduledEventService {
             throw new IllegalArgumentException("Occurrence end must be after the start");
         }
         if (newStart.equals(oldStart) && java.util.Objects.equals(newEnd, oldEnd)) {
-            return rescheduleReceipt("unchanged", event, original, newStart, newEnd, rule);
+            return occurrenceChangeReceipt("unchanged", event, original, newStart, newEnd, rule, null);
         }
         Instant now = Instant.now();
         if (!oldStart.isAfter(now) || !newStart.isAfter(now)) {
@@ -1720,7 +1720,7 @@ public class ScheduledEventService {
             if (saved != null && !saved.getBoolean("is_canceled")
                     && newStart.equals(effectiveOccurrenceStart(saved, original))
                     && java.util.Objects.equals(newEnd, effectiveOccurrenceEnd(readback, saved, newStart))) {
-                return rescheduleReceipt("rescheduled", readback, original, newStart, newEnd, rule);
+                return occurrenceChangeReceipt("rescheduled", readback, original, newStart, newEnd, rule, writeFailure);
             }
         } catch (RuntimeException readFailure) {
             if (writeFailure != null) {
@@ -1746,11 +1746,12 @@ public class ScheduledEventService {
         if (exception == null) {
             throw new IllegalArgumentException("No exception exists for this occurrence");
         }
-        // Discord’s preview spec places occurrence attendees directly under the occurrence ID.
+        // Operation list_guild_scheduled_event_exception_users in Discord's preview OpenAPI spec.
+        // See the pinned route reference in docs/discord-api-parity.md.
         Route.CompiledRoute route = DiscordRest.route(Method.GET,
                 "guilds/{guild_id}/scheduled-events/{event_id}/{exception_id}/users",
                 guild, eventId, exception.getString("event_exception_id"));
-        route = after == null ? route.withQueryParams("limit", Integer.toString(size))
+        route = after == null || after.isBlank() ? route.withQueryParams("limit", Integer.toString(size))
                 : route.withQueryParams("limit", Integer.toString(size), "after", DiscordSnowflake.canonicalize(after));
         return DiscordRest.request(jda, route, null);
     }
@@ -1771,8 +1772,8 @@ public class ScheduledEventService {
         validateWeeklyOccurrence(rule, original);
         DataObject exception = findOccurrenceException(event, original);
         if (exception == null) {
-            return rescheduleReceipt("unchanged", event, original, original,
-                    effectiveOccurrenceEnd(event, null, original), rule);
+            return occurrenceChangeReceipt("unchanged", event, original, original,
+                    effectiveOccurrenceEnd(event, null, original), rule, null);
         }
         if (!effectiveOccurrenceStart(exception, original).isAfter(Instant.now())) {
             throw new IllegalArgumentException("The override has already started");
@@ -1800,8 +1801,8 @@ public class ScheduledEventService {
         if (remaining != null) {
             throw new IllegalStateException("Discord readback still shows an exception for this occurrence", writeFailure);
         }
-        return rescheduleReceipt("restored", readback, original, original,
-                effectiveOccurrenceEnd(readback, null, original), rule);
+        return occurrenceChangeReceipt("restored", readback, original, original,
+                effectiveOccurrenceEnd(readback, null, original), rule, writeFailure);
     }
 
     private Instant occurrenceTime(String timestamp) {
@@ -1828,16 +1829,20 @@ public class ScheduledEventService {
         return effectiveStart.plus(Duration.between(seriesStart, parseTime(seriesEnd).toInstant()));
     }
 
-    private String rescheduleReceipt(String status, DataObject event, Instant original, Instant start,
-                                     Instant end, DataObject oldRule) {
-        return DataObject.empty().put("status", status).put("eventId", event.getString("id"))
+    private String occurrenceChangeReceipt(String status, DataObject event, Instant original, Instant start,
+                                           Instant end, DataObject oldRule, RuntimeException writeFailure) {
+        DataObject receipt = DataObject.empty().put("status", status).put("eventId", event.getString("id"))
                 .put("originalScheduledStartTime", original.toString())
                 .put("effectiveScheduledStartTime", start.toString())
                 .put("effectiveScheduledEndTime", end == null ? null : end.toString())
                 .put("seriesConfirmedUnchanged", event.getInt("status", -1) == 1
                         && event.isType("recurrence_rule", DataType.OBJECT)
-                        && event.getObject("recurrence_rule").toMap().equals(oldRule.toMap()))
-                .toString();
+                        && event.getObject("recurrence_rule").toMap().equals(oldRule.toMap()));
+        if (writeFailure != null) {
+            receipt.put("writeConfirmed", false).put("writeWarning",
+                    "Discord showed the requested state after a write error" + reason(writeFailure));
+        }
+        return receipt.toString();
     }
 
     private void writeOccurrenceException(String guildId, String eventId, Instant original,
