@@ -170,6 +170,10 @@ class DiscordParityToolsTest {
                     .hasMessageContaining("commandJson must be a valid JSON object");
             assertThatThrownBy(() -> service.createAutomodRule(null, "{\"actions\":[{\"metadata\":5}]}"))
                     .hasMessageContaining("AutoMod action metadata must be an object");
+            assertThatThrownBy(() -> service.editAutomodRule(null, TARGET, "{\"exempt_channels\":\"id\"}"))
+                    .hasMessageContaining("exempt_channels must be an array");
+            assertThatThrownBy(() -> service.editAutomodRule(null, TARGET, "{\"exempt_roles\":[123]}"))
+                    .hasMessageContaining("exempt_roles[0] must be a Discord snowflake string");
             assertThat(transport.requests).isEmpty();
         }
     }
@@ -249,6 +253,26 @@ class DiscordParityToolsTest {
     void stageAndBuiltInSoundUseTheDestinationChannelAndNativeDiscordPaths() {
         try (var transport = new OccurrenceTransport()) {
             var service = new VoiceChannelService(transport.jda);
+            var channel = mock(net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel.class);
+            var audio = mock(net.dv8tion.jda.api.entities.channel.unions.AudioChannelUnion.class);
+            var guild = mock(Guild.class);
+            var member = mock(net.dv8tion.jda.api.entities.SelfMember.class);
+            var voiceState = mock(net.dv8tion.jda.api.entities.GuildVoiceState.class);
+            doReturn(channel).when(transport.jda).getGuildChannelById(TARGET);
+            when(channel.getGuild()).thenReturn(guild);
+            when(guild.getSelfMember()).thenReturn(member);
+            when(member.getVoiceState()).thenReturn(voiceState);
+            assertThatThrownBy(() -> service.sendSoundboardSound(TARGET, "1"))
+                    .hasMessageContaining("Connect the bot");
+            assertThat(transport.requests).isEmpty();
+            when(voiceState.inAudioChannel()).thenReturn(true);
+            when(voiceState.getChannel()).thenReturn(audio);
+            when(audio.getId()).thenReturn(TARGET);
+            when(voiceState.isSuppressed()).thenReturn(true);
+            assertThatThrownBy(() -> service.sendSoundboardSound(TARGET, "1"))
+                    .hasMessageContaining("able to speak and hear");
+            assertThat(transport.requests).isEmpty();
+            when(voiceState.isSuppressed()).thenReturn(false);
             transport.replies.add("{}");
             transport.replies.add("{}");
             service.startStageInstance(TARGET, "Test topic");
@@ -308,13 +332,18 @@ class DiscordParityToolsTest {
 
     @Test
     void threadToolsReportMissingIdentifiersAndArchivedThreadCacheMisses() {
-        var service = new ThreadService(mock(net.dv8tion.jda.api.JDA.class));
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var forum = mock(net.dv8tion.jda.api.entities.channel.concrete.ForumChannel.class);
+        doReturn(forum).when(jda).getGuildChannelById(TARGET);
+        var service = new ThreadService(jda);
         assertThatThrownBy(() -> service.joinThread(""))
                 .hasMessageContaining("threadId");
         assertThatThrownBy(() -> service.createThread(null, "Test", false))
                 .hasMessageContaining("channelId");
         assertThatThrownBy(() -> service.joinThread(TARGET))
                 .hasMessageContaining("list_threads");
+        assertThatThrownBy(() -> service.createThread(TARGET, "Test", false))
+                .hasMessageContaining("create_forum_post");
     }
 
     @Test

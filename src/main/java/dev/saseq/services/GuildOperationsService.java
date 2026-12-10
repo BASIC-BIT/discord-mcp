@@ -410,22 +410,29 @@ public class GuildOperationsService {
     }
 
     private void validateChannels(String guildId, DataObject object, String key) {
-        if (!object.hasKey(key) || object.isNull(key)) return;
-        var ids = object.getArray(key);
-        for (int i = 0; i < ids.length(); i++) {
-            requireChannel(guildId, ids.getString(i));
-        }
+        forEachSnowflake(object, key, channelId -> requireChannel(guildId, channelId));
     }
 
     private void validateRoles(String guildId, DataObject object, String key) {
-        if (!object.hasKey(key) || object.isNull(key)) return;
-        var ids = object.getArray(key);
         var guild = jda.getGuildById(guildId);
-        for (int i = 0; i < ids.length(); i++) {
-            String id = DiscordSnowflake.canonicalize(ids.getString(i));
+        forEachSnowflake(object, key, id -> {
             if (guild == null || guild.getRoleById(id) == null) {
                 throw new IllegalArgumentException("Role is unavailable or belongs to another server: " + id);
             }
+        });
+    }
+
+    private static void forEachSnowflake(DataObject object, String key, Consumer<String> action) {
+        if (!object.hasKey(key) || object.isNull(key)) return;
+        if (!object.isType(key, DataType.ARRAY)) {
+            throw new IllegalArgumentException(key + " must be an array of Discord snowflake strings");
+        }
+        var ids = object.getArray(key);
+        for (int i = 0; i < ids.length(); i++) {
+            if (!ids.isType(i, DataType.STRING) || !DiscordSnowflake.isValid(ids.getString(i))) {
+                throw new IllegalArgumentException(key + "[" + i + "] must be a Discord snowflake string");
+            }
+            action.accept(DiscordSnowflake.canonicalize(ids.getString(i)));
         }
     }
 

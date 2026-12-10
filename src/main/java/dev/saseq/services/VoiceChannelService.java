@@ -270,13 +270,24 @@ public class VoiceChannelService {
         return DiscordRest.request(jda, DiscordRest.route(method, "stage-instances/{channel_id}", channelId), body);
     }
 
-    @Tool(name = "send_soundboard_sound", description = "Play a built-in sound or a sound from the destination voice channel's server")
+    @Tool(name = "send_soundboard_sound", description = "Play a built-in or server sound. The bot must already be connected to the destination voice channel through a voice client")
     public String sendSoundboardSound(
             @ToolParam(description = "Discord channel ID") String channelId,
             @ToolParam(description = "Soundboard sound ID") String soundId) {
+        String target = DiscordSnowflake.canonicalize(channelId);
+        if (!(jda.getGuildChannelById(target) instanceof AudioChannel channel)) {
+            throw new IllegalArgumentException("Destination voice channel not found");
+        }
+        GuildVoiceState state = channel.getGuild().getSelfMember().getVoiceState();
+        if (state == null || !state.inAudioChannel() || !target.equals(state.getChannel().getId())) {
+            throw new IllegalStateException("Connect the bot to this channel through a voice client before playing a sound");
+        }
+        if (state.isMuted() || state.isDeafened() || state.isSuppressed()) {
+            throw new IllegalStateException("The bot must be able to speak and hear in the destination voice channel");
+        }
         String id = soundId != null && soundId.matches("[1-9][0-9]?")
                 ? soundId : DiscordSnowflake.canonicalize(soundId);
-        DiscordRest.request(jda, DiscordRest.route(Method.POST, "channels/{channel_id}/send-soundboard-sound", channelId),
+        DiscordRest.request(jda, DiscordRest.route(Method.POST, "channels/{channel_id}/send-soundboard-sound", target),
                 DataObject.empty().put("sound_id", id));
         return "Played sound " + id + " in channel " + channelId;
     }

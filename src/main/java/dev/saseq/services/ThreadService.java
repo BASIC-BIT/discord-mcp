@@ -4,6 +4,8 @@ import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.attribute.IThreadContainer;
+import net.dv8tion.jda.api.entities.channel.concrete.NewsChannel;
+import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.exceptions.InsufficientPermissionException;
@@ -245,9 +247,17 @@ public class ThreadService {
         if (!DiscordSnowflake.isValid(channelId)) {
             throw new IllegalArgumentException("channelId must be a Discord snowflake");
         }
-        if (!(jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId)) instanceof IThreadContainer parent)) {
-            throw new IllegalArgumentException("Channel not found or it cannot contain threads");
+        GuildChannel channel = jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId));
+        if (channel instanceof TextChannel text) {
+            return text;
         }
-        return parent;
+        if (channel instanceof NewsChannel news) {
+            return news;
+        }
+        if (channel == null) {
+            throw new IllegalArgumentException("Thread parent channel not found");
+        }
+        throw new IllegalArgumentException("Ordinary threads require a text or announcement channel."
+                + " Use create_forum_post for a forum or media channel.");
     }
 }

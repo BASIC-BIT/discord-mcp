@@ -1158,6 +1158,23 @@ class McpAccessPolicyTest {
                         "timeout_member", "unban_member", "upsert_member_channel_permissions", "upsert_role_channel_permissions");
     }
 
+    @Test
+    void everyGuildResolvableToolWithAnExplicitGrantExportsItsRealSchema() {
+        var provider = realToolProvider();
+        var mapper = new ObjectMapper();
+        var guildTools = Arrays.stream(provider.getToolCallbacks())
+                .map(ToolCallback::getToolDefinition)
+                .filter(tool -> mapper.readTree(tool.inputSchema()).path("properties").propertyNames().stream()
+                        .anyMatch(name -> "guildId".equals(name) || McpAccessPolicy.isGuildChannelArgument(name)))
+                .map(ToolDefinition::name).toList();
+
+        var exported = policy(mock(JDA.class), ALLOWED_GUILD, String.join(",", guildTools), "")
+                .apply(provider).getToolCallbacks();
+
+        assertThat(Arrays.stream(exported).map(callback -> callback.getToolDefinition().name()).toList())
+                .containsExactlyInAnyOrderElementsOf(guildTools);
+    }
+
     private static ToolCallbackProvider realToolProvider() {
         return MethodToolCallbackProvider.builder().toolObjects(
                 mock(DiscordService.class), mock(MessageService.class), mock(UserService.class),
