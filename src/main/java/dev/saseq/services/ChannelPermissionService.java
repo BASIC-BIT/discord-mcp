@@ -204,6 +204,21 @@ public class ChannelPermissionService {
         return String.format("Successfully deleted permission overwrite for %s **%s** (ID: %s) from channel", targetType, targetName, targetId);
     }
 
+    @Tool(name = "get_channel_permissions", description = "Show effective permissions in a guild channel for exactly one member or role")
+    public String getChannelPermissions(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Member user ID. Supply this or roleId", required = false) String userId,
+            @ToolParam(description = "Discord role ID. Supply this or userId", required = false) String roleId) {
+        boolean member = userId != null && !userId.isBlank();
+        boolean role = roleId != null && !roleId.isBlank();
+        if (member == role) {
+            throw new IllegalArgumentException("Supply exactly one of userId and roleId");
+        }
+        return member ? getChannelMemberPermissions(guildId, channelId, userId)
+                : getChannelRolePermissions(guildId, channelId, roleId);
+    }
+
     @Tool(name = "get_channel_member_permissions", description = "Show a member's effective permissions in a non-thread guild channel")
     public String getChannelMemberPermissions(
             @ToolParam(description = "Discord server ID", required = false) String guildId,

@@ -2032,18 +2032,21 @@ public class ScheduledEventService {
         return "Successfully deleted scheduled event: " + eventName + " (ID: " + eventId + ")";
     }
 
-    @Tool(name = "list_guild_scheduled_events", description = "List active and scheduled events with recurrence and covers. Supply eventId, from, and to together to list one weekly series by displayed start, including moved and canceled dates. Use the original start to target a write. Clarify ambiguous, omitted, or off-rule matches before writing. Dates in conflictingOriginalStartTimes cannot be canceled until their duplicate exceptions are resolved.")
+    @Tool(name = "list_guild_scheduled_events", description = "List active and scheduled events with recurrence and covers. Supply eventId alone for event details, or add from and to to list one weekly series by displayed start, including moved and canceled dates. Use the original start to target a write. Clarify ambiguous, omitted, or off-rule matches before writing. Dates in conflictingOriginalStartTimes cannot be canceled until their duplicate exceptions are resolved.")
     public String listScheduledEvents(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Whether to include interested user count in the server-wide list (default true)", required = false) String withUserCount,
-            @ToolParam(description = "Recurring event ID for the occurrence view", required = false) String eventId,
+            @ToolParam(description = "Event ID for details or a recurring occurrence view", required = false) String eventId,
             @ToolParam(description = "Occurrence window start, inclusive, as ISO 8601 with an offset", required = false) String from,
             @ToolParam(description = "Occurrence window end, exclusive, as ISO 8601 with an offset, up to 31 days after the start", required = false) String to) {
-        if (eventId != null || from != null || to != null) {
+        if (from != null || to != null) {
             if (eventId == null || eventId.isBlank() || from == null || from.isBlank() || to == null || to.isBlank()) {
                 throw new IllegalArgumentException("Supply eventId, from, and to together for the occurrence view");
             }
             return listOccurrences(guildId, eventId, from, to);
+        }
+        if (eventId != null && !eventId.isBlank()) {
+            return getGuildScheduledEvent(guildId, eventId);
         }
 
         Guild guild = getGuild(guildId);

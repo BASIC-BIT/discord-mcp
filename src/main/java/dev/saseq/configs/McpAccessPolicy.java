@@ -63,12 +63,18 @@ public final class McpAccessPolicy {
     private static final String TARGET_ACCESS_DENIED =
             "Discord target is unavailable to the bot or is outside the allowed guild scope "
                     + "(archived threads and forum posts may be absent from the channel cache)";
+    private static final Set<String> COMPATIBILITY_ALIASES = Set.of(
+            "find_channel", "find_category", "list_channels_in_category", "list_forum_channels",
+            "get_forum_channel_info", "list_forum_tags",
+            "get_channel_member_permissions", "get_channel_role_permissions",
+            "get_guild_scheduled_event", "pin_message", "unpin_message");
     private static final Set<String> EXPLICIT_ONLY_WHEN_GUILD_SCOPED = Set.of(
             "create_invite", "list_invites", "create_webhook", "list_webhooks",
             "get_guild_vanity_invite", "list_guild_audit_log", "list_guild_members",
             "send_file", "download_attachment", "set_guild_scheduled_event_image",
             "pin_message",
             "unpin_message",
+            "set_message_pin",
             "close_message_poll",
             "reschedule_guild_scheduled_event_occurrence",
             "create_thread",
@@ -121,6 +127,9 @@ public final class McpAccessPolicy {
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
             "list_pinned_messages.channelId",
             "pin_message.channelId",
+            "set_message_pin.channelId",
+            "list_channels.categoryId",
+            "get_channel_permissions.channelId",
             "unpin_message.channelId",
             "list_message_reaction_users.channelId",
             "get_message_poll.channelId",
@@ -192,6 +201,8 @@ public final class McpAccessPolicy {
     // new inviteCode, webhookUrl, filePath, or similar scalar carries cross-guild authority.
     private static final Map<String, Set<String>> REVIEWED_ARGUMENTS = Map.ofEntries(
             Map.entry("list_pinned_messages", Set.of("channelId", "limit", "before")),
+            Map.entry("set_message_pin", Set.of("channelId", "messageId", "pinned")),
+            Map.entry("get_channel_permissions", Set.of("guildId", "channelId", "userId", "roleId")),
             Map.entry("pin_message", Set.of("channelId", "messageId")),
             Map.entry("unpin_message", Set.of("channelId", "messageId")),
             Map.entry("list_message_reaction_users", Set.of("channelId", "messageId", "emoji", "limit")),
@@ -343,7 +354,7 @@ public final class McpAccessPolicy {
             Map.entry("kick_member", Set.of("guildId", "userId", "reason")),
             Map.entry("list_active_threads", Set.of("guildId")),
             Map.entry("list_channel_permission_overwrites", Set.of("guildId", "channelId")),
-            Map.entry("list_channels", Set.of("guildId")),
+            Map.entry("list_channels", Set.of("guildId", "name", "type", "categoryId")),
             Map.entry("list_channels_in_category", Set.of("guildId", "categoryId")),
             Map.entry("list_emojis", Set.of("guildId")),
             Map.entry("list_forum_channels", Set.of("guildId")),
@@ -487,8 +498,11 @@ public final class McpAccessPolicy {
         }
 
         ToolCallback[] selected = Arrays.stream(raw)
-                .filter(callback -> allowedTools.isEmpty()
-                        || allowedTools.contains(callback.getToolDefinition().name()))
+                .filter(callback -> {
+                    String name = callback.getToolDefinition().name();
+                    return allowedTools.isEmpty() ? !COMPATIBILITY_ALIASES.contains(name)
+                            : allowedTools.contains(name);
+                })
                 .toArray(ToolCallback[]::new);
 
         if (allowedGuilds.isEmpty()) {

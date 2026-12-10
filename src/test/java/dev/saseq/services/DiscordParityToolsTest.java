@@ -22,6 +22,85 @@ class DiscordParityToolsTest {
     private static final String APP = "423456789012345678";
 
     @Test
+    void channelDiscoveryCombinesCategoryTypeAndExactNameFilters() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var guild = mock(Guild.class);
+        var category = mock(net.dv8tion.jda.api.entities.channel.concrete.Category.class);
+        var first = mock(net.dv8tion.jda.api.entities.channel.middleman.GuildChannel.class);
+        var second = mock(net.dv8tion.jda.api.entities.channel.middleman.GuildChannel.class);
+        var elsewhere = mock(net.dv8tion.jda.api.entities.channel.middleman.GuildChannel.class);
+        var forum = mock(net.dv8tion.jda.api.entities.channel.middleman.GuildChannel.class);
+        var type = net.dv8tion.jda.api.entities.channel.ChannelType.TEXT;
+        when(jda.getGuildById(GUILD)).thenReturn(guild);
+        when(guild.getChannels()).thenReturn(java.util.List.of(category, first, second, forum, elsewhere));
+        when(guild.getCategoryById(TARGET)).thenReturn(category);
+        when(category.getChannels()).thenReturn(java.util.List.of(first, second, forum));
+        for (var channel : java.util.List.of(first, second, forum, elsewhere)) {
+            when(channel.getName()).thenReturn("planning");
+        }
+        when(first.getType()).thenReturn(type);
+        when(second.getType()).thenReturn(type);
+        when(elsewhere.getType()).thenReturn(type);
+        when(forum.getType()).thenReturn(net.dv8tion.jda.api.entities.channel.ChannelType.FORUM);
+        when(first.getId()).thenReturn("123456789123456789");
+        when(second.getId()).thenReturn("223456789123456789");
+        when(forum.getId()).thenReturn("323456789123456789");
+        when(elsewhere.getId()).thenReturn("423456789123456789");
+
+        var service = new ChannelService(jda);
+        assertThat(service.listChannels(GUILD, "PLANNING", "text", TARGET))
+                .contains("Retrieved 2 channels", first.getId(), second.getId())
+                .doesNotContain(forum.getId(), elsewhere.getId());
+        assertThat(service.listChannels(GUILD, "plan", null, TARGET)).contains("No channels match");
+        assertThatThrownBy(() -> service.listChannels(GUILD, null, null, OTHER_GUILD))
+                .hasMessageContaining("Category not found in this server");
+    }
+
+    @Test
+    void channelDetailsIncludeForumSettingsAndTags() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var guild = mock(Guild.class);
+        var forum = mock(net.dv8tion.jda.api.entities.channel.concrete.ForumChannel.class);
+        var tag = mock(net.dv8tion.jda.api.entities.channel.forums.ForumTag.class);
+        when(jda.getGuildById(GUILD)).thenReturn(guild);
+        doReturn(forum).when(guild).getGuildChannelById(TARGET);
+        when(forum.getType()).thenReturn(net.dv8tion.jda.api.entities.channel.ChannelType.FORUM);
+        when(forum.getName()).thenReturn("planning");
+        when(forum.getId()).thenReturn(TARGET);
+        when(forum.getDefaultSortOrder()).thenReturn(
+                net.dv8tion.jda.api.entities.channel.attribute.IPostContainer.SortOrder.values()[0]);
+        when(forum.getDefaultLayout()).thenReturn(
+                net.dv8tion.jda.api.entities.channel.concrete.ForumChannel.Layout.LIST_VIEW);
+        when(forum.getTimeCreated()).thenReturn(java.time.OffsetDateTime.parse("2026-12-01T02:00:00Z"));
+        when(forum.getAvailableTags()).thenReturn(java.util.List.of(tag));
+        when(tag.getId()).thenReturn(APP);
+        when(tag.getName()).thenReturn("planned");
+        when(tag.isModerated()).thenReturn(true);
+
+        assertThat(new ChannelService(jda).getChannelInfo(GUILD, TARGET))
+                .contains("Type: FORUM", "Default Layout: LIST_VIEW", "planned (ID: " + APP + ") [moderated]");
+    }
+
+    @Test
+    void settingAMessagePinRequiresAStateAndUsesTheCorrespondingOperation() {
+        var jda = mock(net.dv8tion.jda.api.JDA.class);
+        var channel = mock(net.dv8tion.jda.api.entities.channel.concrete.TextChannel.class);
+        var pin = mock(net.dv8tion.jda.api.requests.restaction.AuditableRestAction.class);
+        var unpin = mock(net.dv8tion.jda.api.requests.restaction.AuditableRestAction.class);
+        when(jda.getTextChannelById(TARGET)).thenReturn(channel);
+        doReturn(pin).when(channel).pinMessageById(APP);
+        doReturn(unpin).when(channel).unpinMessageById(APP);
+        var service = new MessageService(jda, mock(dev.saseq.configs.McpAccessPolicy.class));
+
+        assertThatThrownBy(() -> service.setMessagePin(TARGET, APP, null)).hasMessageContaining("pinned");
+        org.mockito.Mockito.verifyNoInteractions(pin, unpin);
+        assertThat(service.setMessagePin(TARGET, APP, true)).contains("Pinned message");
+        assertThat(service.setMessagePin(TARGET, APP, false)).contains("Unpinned message");
+        org.mockito.Mockito.verify(pin).complete();
+        org.mockito.Mockito.verify(unpin).complete();
+    }
+
+    @Test
     void pinPageUsesTheCurrentEndpointAndReturnsOnlyPinMetadata() {
         try (var transport = new OccurrenceTransport()) {
             var service = new MessageService(transport.jda, mock(dev.saseq.configs.McpAccessPolicy.class));
@@ -228,9 +307,13 @@ class DiscordParityToolsTest {
         when(role.getPermissions(channel)).thenReturn(java.util.EnumSet.of(view, send));
 
         var service = new ChannelPermissionService(jda);
-        assertThat(service.getChannelMemberPermissions(GUILD, TARGET, APP))
+        assertThatThrownBy(() -> service.getChannelPermissions(GUILD, TARGET, APP, OTHER_GUILD))
+                .hasMessageContaining("exactly one");
+        assertThatThrownBy(() -> service.getChannelPermissions(GUILD, TARGET, null, null))
+                .hasMessageContaining("exactly one");
+        assertThat(service.getChannelPermissions(GUILD, TARGET, APP, null))
                 .isEqualTo("Member %s in channel %s: %d (%s)".formatted(APP, TARGET, view.getRawValue(), view.getName()));
-        assertThat(service.getChannelRolePermissions(GUILD, TARGET, OTHER_GUILD))
+        assertThat(service.getChannelPermissions(GUILD, TARGET, null, OTHER_GUILD))
                 .startsWith("Role %s in channel %s: %d".formatted(OTHER_GUILD, TARGET, view.getRawValue() | send.getRawValue()))
                 .contains(view.getName(), send.getName());
     }

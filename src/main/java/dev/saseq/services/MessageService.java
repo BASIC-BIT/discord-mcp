@@ -1712,6 +1712,17 @@ public class MessageService {
         }
     }
 
+    @Tool(name = "set_message_pin", description = "Set whether a message is pinned in its channel")
+    public String setMessagePin(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId,
+            @ToolParam(description = "True to pin, false to unpin") Boolean pinned) {
+        if (pinned == null) {
+            throw new IllegalArgumentException("pinned must be true or false");
+        }
+        return pinned ? pinMessage(channelId, messageId) : unpinMessage(channelId, messageId);
+    }
+
     @Tool(name = "pin_message", description = "Pin a message in a channel")
     public String pinMessage(
             @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,

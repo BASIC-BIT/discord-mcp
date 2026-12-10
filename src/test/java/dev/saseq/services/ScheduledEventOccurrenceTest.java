@@ -314,7 +314,7 @@ class ScheduledEventOccurrenceTest {
             var service = service(transport);
             assertThatThrownBy(() -> service.listScheduledEvents("123", null, "234",
                     "2090-01-01T00:00:00Z", "2090-02-02T00:00:00Z")).hasMessageContaining("31 days");
-            assertThatThrownBy(() -> service.listScheduledEvents("123", null, "234", null, null))
+            assertThatThrownBy(() -> service.listScheduledEvents("123", null, "234", "2090-01-01T00:00:00Z", null))
                     .hasMessageContaining("eventId, from, and to together");
             assertThat(transport.requests).isEmpty();
 
@@ -322,6 +322,20 @@ class ScheduledEventOccurrenceTest {
             assertThatThrownBy(() -> service.listScheduledEvents("123", null, "234",
                     "2090-01-01T00:00:00Z", "2090-02-01T00:00:00Z")).hasMessageContaining("occurrence exceptions");
             assertThat(transport.requests).extracting(Request::method).containsExactly("GET");
+        }
+    }
+
+    @Test
+    void eventIdAloneReturnsTheEventWithItsProviderRecurrenceFields() {
+        try (var transport = new OccurrenceTransport()) {
+            var service = service(transport);
+            transport.replies.add(series("[]"));
+            var event = DataObject.fromJson(service.listScheduledEvents("123", null, "234", null, null));
+
+            assertThat(event.getString("id")).isEqualTo("234");
+            assertThat(event.getObject("recurrence_rule").getString("start")).isEqualTo(ANCHOR);
+            assertThat(transport.requests).extracting(Request::method).containsExactly("GET");
+            assertThat(transport.requests.get(0).url().encodedPath()).endsWith("/guilds/123/scheduled-events/234");
         }
     }
 

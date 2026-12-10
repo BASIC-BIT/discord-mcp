@@ -238,6 +238,9 @@ Important guild-scope behavior:
 - `publish_message` is also omitted unless explicitly allowlisted, because publishing delivers
   the message to every server following the announcement channel, outside the allowed guild
   scope, and cannot be undone. The same grant applies to `send_message` with `crosspost: true`.
+- Retired tool names remain available through explicit grants during migration. The
+  [coverage guide](docs/discord-api-parity.md#consolidated-tools-and-compatibility) maps the names and
+  explains when the combined tool has a broader grant.
 - Guild and channel IDs must be JSON strings. Every argument name and supported schema shape is
   pinned per tool. New, changed, or undeclared arguments fail closed instead of silently widening
   access.
@@ -802,17 +805,14 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`create_text_channel`](): Create a new text channel
 - [`edit_text_channel`](): Edit settings of a text channel (name, topic, nsfw, slowmode, category, position)
 - [`delete_channel`](): Delete a channel
-- [`find_channel`](): Find a channel type and ID using name and server ID
-- [`list_channels`](): List of all channels
-- [`get_channel_info`](): Get detailed information about a channel
+- [`list_channels`](): List server channels, optionally filtering by exact name, type, or category
+- [`get_channel_info`](): Get channel details, including forum settings and tags
 - [`move_channel`](): Move a channel to another category and/or change its position
 
 #### Category Management
 - [`create_category`](): Create a new category for channels
 - [`edit_category`](): Edit a category (rename or move position)
 - [`delete_category`](): Delete a category
-- [`find_category`](): Find a category ID using name and server ID
-- [`list_channels_in_category`](): List of channels in a specific category
 
 #### Webhook Management
 - [`create_webhook`](): Create a new webhook on a specific channel
@@ -851,7 +851,7 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`cancel_guild_scheduled_event_occurrence`](): Cancel one weekly occurrence or an existing recurrence exception by its original start
 - [`set_guild_scheduled_event_image`](): Replace an event's cover image from a direct `imageUrl` or a local `filePath` (max 5MB, no animation; covers display at 5:2, so crop first). `imageUrl` needs no filesystem access; `filePath` requires [`DISCORD_MCP_FILE_ROOT`](#-security-notes). Separate from `edit_guild_scheduled_event` so a deployment can allow event edits without granting a local-file read
 - [`delete_guild_scheduled_event`](): Permanently delete a scheduled event
-- [`list_guild_scheduled_events`](): List active and scheduled events with recurrence and covers, or show dates for one weekly series with `eventId`, `from`, and `to`
+- [`list_guild_scheduled_events`](): List server events, read one event by ID, or look up a weekly series within a date window
 
 > **Recurring events.** JDA has no representation for Discord's `recurrence_rule`, so these tools
 > send that one field through a custom JDA route — same bot token, same rate limiter. Pass
@@ -882,9 +882,6 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 #### Forum Management
 - [`create_forum_channel`](): Create a new forum channel
 - [`edit_forum_channel`](): Edit settings of a forum channel (name, topic, nsfw, slowmode, category, position, default sort, default layout)
-- [`list_forum_channels`](): List all forum channels in the server
-- [`get_forum_channel_info`](): Get detailed information about a forum channel including tags and settings
-- [`list_forum_tags`](): List all available tags in a forum channel
 - [`create_forum_post`](): Create a new forum post (thread) with an initial message in a forum channel
 - [`list_forum_posts`](): List active posts (threads) in a forum channel
 - [`modify_forum_post`](): Modify a forum post: lock/unlock, archive/unarchive, pin/unpin, or change applied tags
@@ -931,13 +928,11 @@ A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/dis
 - [`edit_stage_instance`](): Change an active Stage session's topic
 - [`end_stage_instance`](): End the live Stage session without deleting the channel
 - [`get_automod_rule`](): Read one server AutoMod rule
-- [`get_channel_member_permissions`](): Show a member's effective permissions in a non-thread guild channel
-- [`get_channel_role_permissions`](): Show a role's effective permissions in a non-thread guild channel
+- [`get_channel_permissions`](): Read effective channel permissions for one member or role
 - [`get_channel_webhook`](): Get a webhook's metadata in a specific channel without returning its token or URL
 - [`get_global_application_command`](): Read one of this bot application's global commands
 - [`get_guild_application_command`](): Read one command registered in a server by this bot's application
 - [`get_guild_onboarding`](): Read the server's onboarding prompts and default channel IDs
-- [`get_guild_scheduled_event`](): Get one scheduled event including its provider recurrence fields
 - [`get_guild_soundboard_sound`](): Get soundboard sound metadata for a server
 - [`get_guild_sticker`](): Read a server sticker's details
 - [`get_guild_vanity_invite`](): Read the server's vanity invite and use count
@@ -960,11 +955,10 @@ A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/dis
 - [`list_pinned_messages`](): List pinned message IDs and pin timestamps, with a before cursor for pagination
 - [`list_poll_voters`](): List user IDs for a poll answer
 - [`list_thread_members`](): List member user IDs in a thread
-- [`pin_message`](): Pin a message in a channel
 - [`remove_thread_member`](): Remove a member from a thread
 - [`rename_channel_webhook`](): Rename a webhook in a specific channel
 - [`reschedule_guild_scheduled_event_occurrence`](): Move one future occurrence without changing the series. Use the original start from the occurrence lookup
 - [`restore_guild_scheduled_event_occurrence`](): Remove a future occurrence exception, restoring its original date when it still matches the weekly rule
 - [`send_soundboard_sound`](): Play a built-in or server sound while the bot is already connected through a voice client
+- [`set_message_pin`](): Pin or unpin a message using an explicit `pinned` value
 - [`start_stage_instance`](): Open a live session in a Stage channel
-- [`unpin_message`](): Remove a message from channel pins

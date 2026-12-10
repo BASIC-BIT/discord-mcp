@@ -1137,25 +1137,21 @@ class McpAccessPolicyTest {
                         "delete_emoji", "delete_guild_scheduled_event", "delete_message", "delete_role",
                         "disconnect_member", "edit_category", "edit_emoji", "edit_forum_channel",
                         "edit_guild_scheduled_event", "edit_message", "edit_role", "edit_text_channel",
-                        "edit_voice_channel", "find_category", "find_channel", "get_attachment",
-                        "get_automod_rule", "get_bans", "get_bot_info", "get_channel_info",
-                        "get_channel_member_permissions", "get_channel_role_permissions", "get_channel_webhook", "get_emoji_details",
-                        "get_forum_channel_info", "get_guild_application_command", "get_guild_onboarding", "get_guild_scheduled_event",
-                        "get_guild_scheduled_event_users", "get_guild_soundboard_sound", "get_guild_sticker",
-                        "get_guild_welcome_screen", "get_member_by_id", "get_message", "get_message_poll",
-                        "get_message_replies", "get_server_info", "get_stage_instance", "get_thread_info",
-                        "get_user_id_by_name", "kick_member", "list_active_threads", "list_automod_rules",
-                        "list_channel_permission_overwrites", "list_channels", "list_channels_in_category",
-                        "list_default_soundboard_sounds", "list_emojis",
-                        "list_forum_channels", "list_forum_posts", "list_forum_tags", "list_guild_application_commands",
-                        "list_guild_integrations", "list_guild_scheduled_event_occurrence_users",
-                        "list_guild_scheduled_events",
-                        "list_guild_soundboard_sounds", "list_guild_stickers", "list_message_reaction_users", "list_pinned_messages",
-                        "list_poll_voters", "list_roles", "list_thread_members", "list_threads",
-                        "modify_forum_post", "modify_voice_state", "move_channel", "move_member",
-                        "read_messages", "remove_reaction", "remove_role", "remove_timeout",
-                        "search_members", "search_messages", "send_message", "set_nickname",
-                        "timeout_member", "unban_member", "upsert_member_channel_permissions", "upsert_role_channel_permissions");
+                        "edit_voice_channel", "get_attachment", "get_automod_rule", "get_bans",
+                        "get_bot_info", "get_channel_info", "get_channel_permissions", "get_channel_webhook",
+                        "get_emoji_details", "get_guild_application_command", "get_guild_onboarding", "get_guild_scheduled_event_users",
+                        "get_guild_soundboard_sound", "get_guild_sticker", "get_guild_welcome_screen", "get_member_by_id",
+                        "get_message", "get_message_poll", "get_message_replies", "get_server_info",
+                        "get_stage_instance", "get_thread_info", "get_user_id_by_name", "kick_member",
+                        "list_active_threads", "list_automod_rules", "list_channel_permission_overwrites", "list_channels",
+                        "list_default_soundboard_sounds", "list_emojis", "list_forum_posts", "list_guild_application_commands",
+                        "list_guild_integrations", "list_guild_scheduled_event_occurrence_users", "list_guild_scheduled_events", "list_guild_soundboard_sounds",
+                        "list_guild_stickers", "list_message_reaction_users", "list_pinned_messages", "list_poll_voters",
+                        "list_roles", "list_thread_members", "list_threads", "modify_forum_post",
+                        "modify_voice_state", "move_channel", "move_member", "read_messages",
+                        "remove_reaction", "remove_role", "remove_timeout", "search_members",
+                        "search_messages", "send_message", "set_nickname", "timeout_member",
+                        "unban_member", "upsert_member_channel_permissions", "upsert_role_channel_permissions");
     }
 
     @Test
@@ -1173,6 +1169,26 @@ class McpAccessPolicyTest {
 
         assertThat(Arrays.stream(exported).map(callback -> callback.getToolDefinition().name()).toList())
                 .containsExactlyInAnyOrderElementsOf(guildTools);
+    }
+
+    @Test
+    void consolidationHidesAliasesByDefaultButPreservesExplicitGrants() {
+        var provider = realToolProvider();
+        var aliases = Set.of("find_channel", "find_category", "list_channels_in_category", "list_forum_channels",
+                "get_forum_channel_info", "list_forum_tags", "get_channel_member_permissions",
+                "get_channel_role_permissions", "get_guild_scheduled_event", "pin_message", "unpin_message");
+        var defaultNames = Arrays.stream(policy(mock(JDA.class), "", "", "").apply(provider).getToolCallbacks())
+                .map(callback -> callback.getToolDefinition().name()).toList();
+        assertThat(defaultNames).doesNotContainAnyElementsOf(aliases)
+                .contains("list_channels", "get_channel_info", "get_channel_permissions",
+                        "list_guild_scheduled_events", "set_message_pin");
+        assertThat(defaultNames).hasSize(provider.getToolCallbacks().length - aliases.size());
+
+        var explicit = policy(mock(JDA.class), ALLOWED_GUILD, String.join(",", aliases), "").apply(provider);
+        assertThat(Arrays.stream(explicit.getToolCallbacks()).map(c -> c.getToolDefinition().name()).toList())
+                .containsExactlyInAnyOrderElementsOf(aliases);
+        var updatedPin = policy(mock(JDA.class), ALLOWED_GUILD, "set_message_pin", "").apply(provider);
+        assertThat(only(updatedPin).getToolDefinition().name()).isEqualTo("set_message_pin");
     }
 
     private static ToolCallbackProvider realToolProvider() {

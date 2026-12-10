@@ -2,7 +2,10 @@ package dev.saseq.services;
 
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
+import net.dv8tion.jda.api.entities.channel.ChannelType;
+import net.dv8tion.jda.api.entities.channel.attribute.ICategorizableChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.Category;
+import net.dv8tion.jda.api.entities.channel.concrete.ForumChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
@@ -14,6 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 @Service
@@ -96,15 +100,64 @@ public class ChannelService {
         return "Retrieved " + channel.getType().name() + " channel: " + channel.getName() + " (ID: " + channel.getId() + ")";
     }
 
-    @Tool(name = "list_channels", description = "List of all channels")
-    public String listChannels(@ToolParam(description = "Discord server ID", required = false) String guildId) {
+    @Tool(name = "list_channels", description = "List server channels or filter by exact name, channel type, or parent category")
+    public String listChannels(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
+            @ToolParam(description = "Exact channel name, case-insensitive. Returns all matches", required = false) String name,
+            @ToolParam(description = "Channel type, such as TEXT, NEWS (announcement), VOICE, STAGE, CATEGORY, FORUM, or MEDIA", required = false) String type,
+            @ToolParam(description = "Only list channels inside this category ID", required = false) String categoryId) {
         Guild guild = getGuild(guildId);
-        List<GuildChannel> channels = guild.getChannels();
-        if (channels.isEmpty()) throw new IllegalArgumentException("No channels found by guildId");
-        return "Retrieved " + channels.size() + " channels:\n" +
-                channels.stream()
-                        .map(c -> "- " + c.getType().name() + " channel: " + c.getName() + " (ID: " + c.getId() + ")")
+        ChannelType channelType = parseChannelType(type);
+        boolean hasCategory = categoryId != null && !categoryId.isBlank();
+        boolean hasName = name != null && !name.isBlank();
+        List<GuildChannel> channels;
+        if (hasCategory) {
+            Category category = guild.getCategoryById(categoryId);
+            if (category == null) {
+                throw new IllegalArgumentException("Category not found in this server by categoryId");
+            }
+            channels = category.getChannels();
+        } else {
+            channels = guild.getChannels();
+            if (channels.isEmpty() && !hasName && channelType == null) {
+                throw new IllegalArgumentException("No channels found by guildId");
+            }
+        }
+
+        List<GuildChannel> matches = channels.stream()
+                .filter(channel -> !hasName || channel.getName().equalsIgnoreCase(name))
+                .filter(channel -> channelType == null || channel.getType() == channelType)
+                .toList();
+        if (matches.isEmpty()) {
+            return "No channels match the requested filters.";
+        }
+        return "Retrieved " + matches.size() + " channels:\n" +
+                matches.stream()
+                        .map(channel -> describeListedChannel(channel, hasName || channelType != null || hasCategory))
                         .collect(Collectors.joining("\n"));
+    }
+
+    private static String describeListedChannel(GuildChannel channel, boolean includeCategory) {
+        String description = "- " + channel.getType().name() + " channel: " + channel.getName()
+                + " (ID: " + channel.getId() + ")";
+        if (includeCategory && channel instanceof ICategorizableChannel categorizable) {
+            Category category = categorizable.getParentCategory();
+            if (category != null) {
+                return description + " [" + category.getName() + " (ID: " + category.getId() + ")]";
+            }
+        }
+        return description;
+    }
+
+    private static ChannelType parseChannelType(String type) {
+        if (type == null || type.isBlank()) {
+            return null;
+        }
+        try {
+            return ChannelType.valueOf(type.strip().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException("Unknown Discord channel type: " + type, error);
+        }
     }
 
     @Tool(name = "edit_text_channel", description = "Edit settings of a text channel (name, topic, nsfw, slowmode, category, position)")
@@ -163,13 +216,16 @@ public class ChannelService {
         throw new IllegalArgumentException("Channel not found or is not a standard text/news channel");
     }
 
-    @Tool(name = "get_channel_info", description = "Get detailed information about a channel")
+    @Tool(name = "get_channel_info", description = "Get channel details, including settings and tags for forum channels")
     public String getChannelInfo(@ToolParam(description = "Discord server ID", required = false) String guildId,
                                  @ToolParam(description = "Channel ID") String channelId) {
         Guild guild = getGuild(guildId);
         if (channelId == null || channelId.isEmpty()) throw new IllegalArgumentException("channelId cannot be null");
         GuildChannel channel = guild.getGuildChannelById(channelId);
         if (channel == null) throw new IllegalArgumentException("Channel not found by channelId");
+        if (channel instanceof ForumChannel forum) {
+            return "Type: " + forum.getType().name() + "\n" + ForumService.formatForumChannelInfo(forum);
+        }
         var info = new StringBuilder()
                 .append("Type: ").append(channel.getType().name()).append("\n")
                 .append("Name: ").append(channel.getName()).append("\n")

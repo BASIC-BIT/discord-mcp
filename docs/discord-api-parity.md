@@ -19,6 +19,18 @@ Large unpaginated reads can return a `truncated` marker and a text preview. A su
 
 Discord permissions, bot installation, gateway state, feature eligibility, and channel type still apply. Scheduled event exceptions are present in Discord's preview spec and may need private provider verification before enabling the new write tools for staff.
 
+## Consolidated tools and compatibility
+
+The default unscoped catalog exposes 143 tools. The old names below remain available when explicitly listed in `DISCORD_MCP_ALLOWED_TOOLS`. Replace legacy grants only where the deployment should have access to the full replacement tool.
+
+| Current tool | Replaces |
+| --- | --- |
+| `list_channels` | `find_channel`, `find_category`, `list_channels_in_category`, `list_forum_channels`. Filter by `name`, `type`, or `categoryId`. |
+| `get_channel_info` | `get_forum_channel_info`, `list_forum_tags`. Forum responses include settings and tags. |
+| `get_channel_permissions` | `get_channel_member_permissions`, `get_channel_role_permissions`. Supply exactly one of `userId` and `roleId`. |
+| `list_guild_scheduled_events` | `get_guild_scheduled_event`. Supply `eventId` alone for details or add `from` and `to` for the occurrence view. |
+| `set_message_pin` | `pin_message`, `unpin_message`. Supply `pinned: true` or `pinned: false`. Grant this tool only if the caller should do both. |
+
 ## Implementation and verification
 
 Use typed JDA operations where available. For other operations, compile fixed Discord routes through the same JDA request and rate-limit stack. All new writes stay individually grantable. Validate channel and role references inside guild-configuration bodies before making requests.
