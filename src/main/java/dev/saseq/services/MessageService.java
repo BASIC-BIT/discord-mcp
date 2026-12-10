@@ -1679,7 +1679,7 @@ public class MessageService {
     }
 
 
-    @Tool(name = "list_pinned_messages", description = "List pinned message IDs and pin timestamps, with a before cursor for pagination")
+    @Tool(name = "list_pinned_messages", description = "List pinned message IDs and timestamps, with a before cursor. Request a smaller limit if the response is too large.")
     public String listPinnedMessages(
             @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
             @ToolParam(description = "Maximum results, 1 to 50 (default 25)", required = false) Integer limit,
@@ -1712,7 +1712,7 @@ public class MessageService {
         }
     }
 
-    @Tool(name = "set_message_pin", description = "Set whether a message is pinned in its channel")
+    @Tool(name = "set_message_pin", description = "Pin or unpin one message in its channel. The tool grant permits both directions.")
     public String setMessagePin(
             @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
             @ToolParam(description = "Message ID") String messageId,

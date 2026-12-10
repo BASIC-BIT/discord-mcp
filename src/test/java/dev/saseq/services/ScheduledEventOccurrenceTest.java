@@ -329,10 +329,14 @@ class ScheduledEventOccurrenceTest {
     void eventIdAloneReturnsTheEventWithItsProviderRecurrenceFields() {
         try (var transport = new OccurrenceTransport()) {
             var service = service(transport);
-            transport.replies.add(series("[]"));
+            transport.replies.add(DataObject.fromJson(series("[]")).put("entity_type", 3).put("image", "testhash").toString());
             var event = DataObject.fromJson(service.listScheduledEvents("123", null, "234", null, null));
 
             assertThat(event.getString("id")).isEqualTo("234");
+            assertThat(event.getString("statusName")).isEqualTo("SCHEDULED");
+            assertThat(event.getString("entityTypeName")).isEqualTo("EXTERNAL");
+            assertThat(event.getString("coverUrl")).endsWith("/guild-events/234/testhash.png");
+            assertThat(event.getString("recurrenceDescription")).isNotBlank();
             assertThat(event.getObject("recurrence_rule").getString("start")).isEqualTo(ANCHOR);
             assertThat(transport.requests).extracting(Request::method).containsExactly("GET");
             assertThat(transport.requests.get(0).url().encodedPath()).endsWith("/guilds/123/scheduled-events/234");
@@ -537,7 +541,7 @@ class ScheduledEventOccurrenceTest {
     }
 
     @Test
-    void reportsAnUnverifiedRestoreAndKeepsTheWriteErrorWhenReadbackAlsoFails() {
+    void restoreReportsTheWriteFailureWithBothReadbackOutcomes() {
         try (var transport = new OccurrenceTransport()) {
             String guildId = "123456789012345678";
             String eventId = "234567890123456789";
@@ -554,10 +558,19 @@ class ScheduledEventOccurrenceTest {
             transport.replies.add("{}");
 
             Throwable failure = catchThrowable(() -> service.restoreScheduledEventOccurrence(guildId, eventId, TARGET));
-            assertThat(failure).hasMessageContaining("Check its original start before retrying");
+            assertThat(failure).hasMessageContaining("Check its original start before retrying")
+                    .hasMessageContaining("Missing Permissions")
+                    .hasMessageContaining("Could not read the requested scheduled event");
             assertThat(failure.getCause().getSuppressed()).hasSize(1);
             assertThat(failure.getCause().getSuppressed()[0]).hasMessageContaining("Missing Permissions");
-            assertThat(transport.requests).extracting(Request::method).containsExactly("GET", "DELETE", "GET");
+            transport.replies.add(moved.toString());
+            transport.replies.add("{\"code\":50013,\"message\":\"Missing Permissions\"}");
+            transport.replies.add(moved.toString());
+            assertThatThrownBy(() -> service.restoreScheduledEventOccurrence(guildId, eventId, TARGET))
+                    .hasMessageContaining("Discord readback still shows an exception")
+                    .hasMessageContaining("Missing Permissions");
+            assertThat(transport.requests).extracting(Request::method)
+                    .containsExactly("GET", "DELETE", "GET", "GET", "DELETE", "GET");
         }
     }
 

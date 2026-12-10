@@ -1801,10 +1801,14 @@ public class ScheduledEventService {
             if (writeFailure != null) {
                 readFailure.addSuppressed(writeFailure);
             }
-            throw new IllegalStateException("Could not verify occurrence restore. Check its original start before retrying.", readFailure);
+            String writeNote = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+            throw new IllegalStateException("Could not verify occurrence restore" + reason(readFailure) + "."
+                    + writeNote + " Check its original start before retrying.", readFailure);
         }
         if (remaining != null) {
-            throw new IllegalStateException("Discord readback still shows an exception for this occurrence", writeFailure);
+            String writeNote = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+            throw new IllegalStateException("Discord readback still shows an exception for this occurrence."
+                    + writeNote, writeFailure);
         }
         boolean returnsToSchedule = followsWeeklyRule(RecurrenceRule.of(readback), original);
         if (!returnsToSchedule) {
@@ -2046,7 +2050,7 @@ public class ScheduledEventService {
             return listOccurrences(guildId, eventId, from, to);
         }
         if (eventId != null && !eventId.isBlank()) {
-            return fetchOccurrenceEvent(getGuild(guildId).getId(), eventId).toString();
+            return scheduledEventDetails(getGuild(guildId).getId(), eventId);
         }
 
         Guild guild = getGuild(guildId);
@@ -2090,6 +2094,22 @@ public class ScheduledEventService {
             details = LiveEventDetails.unread();
         }
         return renderListing(events, details, rawKnown, includeUserCount);
+    }
+
+    private String scheduledEventDetails(String guildId, String eventId) {
+        DataObject event = fetchOccurrenceEvent(guildId, eventId);
+        LiveEventDetails details = LiveEventDetails.read(DataArray.empty().add(event));
+        event.put("statusName", ScheduledEvent.Status.fromKey(event.getInt("status", -1)).name());
+        event.put("entityTypeName", ScheduledEvent.Type.fromKey(event.getInt("entity_type", -1)).name());
+        if (details.described().contains(eventId)) {
+            event.put("coverUrl", details.covers().get(eventId));
+        }
+        if (details.recurrenceFailed().contains(eventId)) {
+            event.put("recurrenceDescription", "Discord returned an unreadable recurrence rule");
+        } else {
+            event.put("recurrenceDescription", details.rules().get(eventId));
+        }
+        return event.toString();
     }
 
     /**
