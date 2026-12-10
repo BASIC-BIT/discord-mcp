@@ -204,7 +204,7 @@ public class ChannelPermissionService {
         return String.format("Successfully deleted permission overwrite for %s **%s** (ID: %s) from channel", targetType, targetName, targetId);
     }
 
-    @Tool(name = "get_channel_permissions", description = "Show effective permissions in a guild channel for exactly one member or role")
+    @Tool(name = "get_channel_permissions", description = "Show effective permissions in a non-thread guild channel for exactly one member or role")
     public String getChannelPermissions(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Discord channel ID") String channelId,
@@ -219,11 +219,7 @@ public class ChannelPermissionService {
                 : getChannelRolePermissions(guildId, channelId, roleId);
     }
 
-    @Tool(name = "get_channel_member_permissions", description = "Show a member's effective permissions in a non-thread guild channel")
-    public String getChannelMemberPermissions(
-            @ToolParam(description = "Discord server ID", required = false) String guildId,
-            @ToolParam(description = "Discord channel ID") String channelId,
-            @ToolParam(description = "Discord user ID") String userId) {
+    private String getChannelMemberPermissions(String guildId, String channelId, String userId) {
         Guild guild = getGuild(guildId);
         IPermissionContainer channel = getPermissionContainer(guild, channelId);
         String target = DiscordSnowflake.canonicalize(userId);
@@ -242,11 +238,7 @@ public class ChannelPermissionService {
         return describePermissions("Member", member.getId(), channel, member);
     }
 
-    @Tool(name = "get_channel_role_permissions", description = "Show a role's effective permissions in a non-thread guild channel")
-    public String getChannelRolePermissions(
-            @ToolParam(description = "Discord server ID", required = false) String guildId,
-            @ToolParam(description = "Discord channel ID") String channelId,
-            @ToolParam(description = "Discord role ID") String roleId) {
+    private String getChannelRolePermissions(String guildId, String channelId, String roleId) {
         Guild guild = getGuild(guildId);
         IPermissionContainer channel = getPermissionContainer(guild, channelId);
         Role role = guild.getRoleById(DiscordSnowflake.canonicalize(roleId));

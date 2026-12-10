@@ -65,15 +65,11 @@ public final class McpAccessPolicy {
                     + "(archived threads and forum posts may be absent from the channel cache)";
     private static final Set<String> COMPATIBILITY_ALIASES = Set.of(
             "find_channel", "find_category", "list_channels_in_category", "list_forum_channels",
-            "get_forum_channel_info", "list_forum_tags",
-            "get_channel_member_permissions", "get_channel_role_permissions",
-            "get_guild_scheduled_event", "pin_message", "unpin_message");
+            "get_forum_channel_info", "list_forum_tags");
     private static final Set<String> EXPLICIT_ONLY_WHEN_GUILD_SCOPED = Set.of(
             "create_invite", "list_invites", "create_webhook", "list_webhooks",
             "get_guild_vanity_invite", "list_guild_audit_log", "list_guild_members",
             "send_file", "download_attachment", "set_guild_scheduled_event_image",
-            "pin_message",
-            "unpin_message",
             "set_message_pin",
             "close_message_poll",
             "reschedule_guild_scheduled_event_occurrence",
@@ -126,11 +122,9 @@ public final class McpAccessPolicy {
             "send_file.fileData", MAX_ARGUMENT_STRING_CHARACTERS);
     private static final Set<String> REVIEWED_CHANNEL_ID_ARGUMENTS = Set.of(
             "list_pinned_messages.channelId",
-            "pin_message.channelId",
             "set_message_pin.channelId",
             "list_channels.categoryId",
             "get_channel_permissions.channelId",
-            "unpin_message.channelId",
             "list_message_reaction_users.channelId",
             "get_message_poll.channelId",
             "list_poll_voters.channelId",
@@ -148,8 +142,6 @@ public final class McpAccessPolicy {
             "end_stage_instance.channelId",
             "clear_message_reactions.channelId",
             "bulk_delete_messages.channelId",
-            "get_channel_member_permissions.channelId",
-            "get_channel_role_permissions.channelId",
             "get_channel_webhook.channelId",
             "rename_channel_webhook.channelId",
             "delete_channel_webhook.channelId",
@@ -203,8 +195,6 @@ public final class McpAccessPolicy {
             Map.entry("list_pinned_messages", Set.of("channelId", "limit", "before")),
             Map.entry("set_message_pin", Set.of("channelId", "messageId", "pinned")),
             Map.entry("get_channel_permissions", Set.of("guildId", "channelId", "userId", "roleId")),
-            Map.entry("pin_message", Set.of("channelId", "messageId")),
-            Map.entry("unpin_message", Set.of("channelId", "messageId")),
             Map.entry("list_message_reaction_users", Set.of("channelId", "messageId", "emoji", "limit")),
             Map.entry("get_message_poll", Set.of("channelId", "messageId")),
             Map.entry("list_poll_voters", Set.of("channelId", "messageId", "answerId", "limit")),
@@ -253,12 +243,9 @@ public final class McpAccessPolicy {
             Map.entry("create_guild_sticker", Set.of("guildId", "name", "description", "tags", "fileName", "fileData")),
             Map.entry("clear_message_reactions", Set.of("channelId", "messageId", "emoji")),
             Map.entry("bulk_delete_messages", Set.of("channelId", "messageIds")),
-            Map.entry("get_channel_member_permissions", Set.of("guildId", "channelId", "userId")),
-            Map.entry("get_channel_role_permissions", Set.of("guildId", "channelId", "roleId")),
             Map.entry("get_channel_webhook", Set.of("channelId", "webhookId")),
             Map.entry("rename_channel_webhook", Set.of("channelId", "webhookId", "name")),
             Map.entry("delete_channel_webhook", Set.of("channelId", "webhookId")),
-            Map.entry("get_guild_scheduled_event", Set.of("guildId", "eventId")),
             Map.entry("get_guild_soundboard_sound", Set.of("guildId", "soundId")),
             Map.entry("edit_guild_soundboard_sound", Set.of("guildId", "soundId", "name", "volume")),
             Map.entry("delete_guild_soundboard_sound", Set.of("guildId", "soundId")),

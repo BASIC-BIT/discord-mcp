@@ -1720,22 +1720,12 @@ public class MessageService {
         if (pinned == null) {
             throw new IllegalArgumentException("pinned must be true or false");
         }
-        return pinned ? pinMessage(channelId, messageId) : unpinMessage(channelId, messageId);
-    }
-
-    @Tool(name = "pin_message", description = "Pin a message in a channel")
-    public String pinMessage(
-            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
-            @ToolParam(description = "Message ID") String messageId) {
-        requireMessageChannel(channelId).pinMessageById(messageId).complete();
-        return "Pinned message " + messageId;
-    }
-
-    @Tool(name = "unpin_message", description = "Remove a message from channel pins")
-    public String unpinMessage(
-            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
-            @ToolParam(description = "Message ID") String messageId) {
-        requireMessageChannel(channelId).unpinMessageById(messageId).complete();
+        MessageChannel channel = requireMessageChannel(channelId);
+        if (pinned) {
+            channel.pinMessageById(messageId).complete();
+            return "Pinned message " + messageId;
+        }
+        channel.unpinMessageById(messageId).complete();
         return "Unpinned message " + messageId;
     }
 

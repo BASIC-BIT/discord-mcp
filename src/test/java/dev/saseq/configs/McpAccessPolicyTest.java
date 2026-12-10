@@ -1101,12 +1101,12 @@ class McpAccessPolicyTest {
         stubChannel(jda, OTHER_CHANNEL, DENIED_GUILD);
         AtomicInteger called = new AtomicInteger();
         String schema = "{\"type\":\"object\",\"properties\":{\"channelId\":{\"type\":\"string\"},"
-                + "\"messageId\":{\"type\":\"string\"}},\"required\":[\"channelId\",\"messageId\"]}";
-        ToolCallbackProvider provider = ToolCallbackProvider.from(countingCallback("pin_message", schema, called));
+                + "\"messageId\":{\"type\":\"string\"},\"pinned\":{\"type\":\"boolean\"}},\"required\":[\"channelId\",\"messageId\",\"pinned\"]}";
+        ToolCallbackProvider provider = ToolCallbackProvider.from(countingCallback("set_message_pin", schema, called));
         assertThat(policy(jda, ALLOWED_GUILD, "", "").apply(provider).getToolCallbacks()).isEmpty();
 
-        ToolCallback pin = only(policy(jda, ALLOWED_GUILD, "pin_message", "").apply(provider));
-        String args = "{\"channelId\":\"%s\",\"messageId\":\"345678901234567890\"}";
+        ToolCallback pin = only(policy(jda, ALLOWED_GUILD, "set_message_pin", "").apply(provider));
+        String args = "{\"channelId\":\"%s\",\"messageId\":\"345678901234567890\",\"pinned\":true}";
         assertThatThrownBy(() -> pin.call(args.formatted(OTHER_CHANNEL)))
                 .hasMessageContaining("outside the allowed guild scope");
         assertThat(called.get()).isZero();
@@ -1175,14 +1175,16 @@ class McpAccessPolicyTest {
     void consolidationHidesAliasesByDefaultButPreservesExplicitGrants() {
         var provider = realToolProvider();
         var aliases = Set.of("find_channel", "find_category", "list_channels_in_category", "list_forum_channels",
-                "get_forum_channel_info", "list_forum_tags", "get_channel_member_permissions",
-                "get_channel_role_permissions", "get_guild_scheduled_event", "pin_message", "unpin_message");
+                "get_forum_channel_info", "list_forum_tags");
         var defaultNames = Arrays.stream(policy(mock(JDA.class), "", "", "").apply(provider).getToolCallbacks())
                 .map(callback -> callback.getToolDefinition().name()).toList();
         assertThat(defaultNames).doesNotContainAnyElementsOf(aliases)
                 .contains("list_channels", "get_channel_info", "get_channel_permissions",
                         "list_guild_scheduled_events", "set_message_pin");
         assertThat(defaultNames).hasSize(provider.getToolCallbacks().length - aliases.size());
+        assertThat(Arrays.stream(provider.getToolCallbacks()).map(c -> c.getToolDefinition().name()).toList())
+                .doesNotContain("get_channel_member_permissions", "get_channel_role_permissions",
+                        "get_guild_scheduled_event", "pin_message", "unpin_message");
 
         var explicit = policy(mock(JDA.class), ALLOWED_GUILD, String.join(",", aliases), "").apply(provider);
         assertThat(Arrays.stream(explicit.getToolCallbacks()).map(c -> c.getToolDefinition().name()).toList())

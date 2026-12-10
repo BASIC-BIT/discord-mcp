@@ -21,15 +21,15 @@ Discord permissions, bot installation, gateway state, feature eligibility, and c
 
 ## Consolidated tools and compatibility
 
-The default unscoped catalog exposes 143 tools. The old names below remain available when explicitly listed in `DISCORD_MCP_ALLOWED_TOOLS`. Replace legacy grants only where the deployment should have access to the full replacement tool.
+The default unscoped catalog exposes 143 tools. The six names that shipped before the consolidation remain available when explicitly listed in `DISCORD_MCP_ALLOWED_TOOLS`. Replace legacy grants only where the deployment should have access to the full replacement tool.
 
-| Current tool | Replaces |
+| Current tool | Compatibility and usage |
 | --- | --- |
 | `list_channels` | `find_channel`, `find_category`, `list_channels_in_category`, `list_forum_channels`. Filter by `name`, `type`, or `categoryId`. |
 | `get_channel_info` | `get_forum_channel_info`, `list_forum_tags`. Forum responses include settings and tags. |
-| `get_channel_permissions` | `get_channel_member_permissions`, `get_channel_role_permissions`. Supply exactly one of `userId` and `roleId`. |
-| `list_guild_scheduled_events` | `get_guild_scheduled_event`. Supply `eventId` alone for details or add `from` and `to` for the occurrence view. |
-| `set_message_pin` | `pin_message`, `unpin_message`. Supply `pinned: true` or `pinned: false`. Grant this tool only if the caller should do both. |
+| `get_channel_permissions` | Supply exactly one of `userId` and `roleId`. |
+| `list_guild_scheduled_events` | Supply `eventId` alone for details or add `from` and `to` for the occurrence view. |
+| `set_message_pin` | Supply `pinned: true` or `pinned: false`. Grant this tool only if the caller should do both. |
 
 ## Implementation and verification
 

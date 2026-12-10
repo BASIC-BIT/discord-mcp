@@ -2046,7 +2046,7 @@ public class ScheduledEventService {
             return listOccurrences(guildId, eventId, from, to);
         }
         if (eventId != null && !eventId.isBlank()) {
-            return getGuildScheduledEvent(guildId, eventId);
+            return fetchOccurrenceEvent(getGuild(guildId).getId(), eventId).toString();
         }
 
         Guild guild = getGuild(guildId);
@@ -2286,11 +2286,4 @@ public class ScheduledEventService {
                         .collect(Collectors.joining("\n"));
     }
 
-    @Tool(name = "get_guild_scheduled_event", description = "Get one scheduled event including its provider recurrence fields")
-    public String getGuildScheduledEvent(
-            @ToolParam(description = "Discord server ID", required = false) String guildId,
-            @ToolParam(description = "Scheduled event ID") String eventId) {
-        String guild = getGuild(guildId).getId();
-        return fetchOccurrenceEvent(guild, eventId).toString();
-    }
 }
