@@ -1,11 +1,14 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
+
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.IncomingWebhookClient;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.WebhookClient;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.entities.Webhook;
+import net.dv8tion.jda.api.entities.channel.attribute.IWebhookContainer;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Service;
@@ -119,5 +122,47 @@ public class WebhookService {
         }
         Message sentMessage = webhookClient.sendMessage(message).complete();
         return "Message sent successfully. Message link: " + sentMessage.getJumpUrl();
+    }
+
+    @Tool(name = "get_channel_webhook", description = "Get a webhook's metadata in a specific channel without returning its token or URL")
+    public String getChannelWebhook(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Webhook ID") String webhookId) {
+        return webhookSummary(requireWebhook(channelId, webhookId));
+    }
+
+    @Tool(name = "rename_channel_webhook", description = "Rename a webhook in a specific channel")
+    public String renameChannelWebhook(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Webhook ID") String webhookId,
+            @ToolParam(description = "New webhook name") String name) {
+        requireWebhook(channelId, webhookId).getManager().setName(name).complete();
+        return "Renamed webhook " + webhookId + " to " + name;
+    }
+
+    @Tool(name = "delete_channel_webhook", description = "Delete a webhook belonging to the specified channel")
+    public String deleteChannelWebhook(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Webhook ID") String webhookId) {
+        requireWebhook(channelId, webhookId).delete().complete();
+        return "Deleted webhook " + webhookId;
+    }
+
+    private Webhook requireWebhook(String channelId, String webhookId) {
+        if (!DiscordSnowflake.isValid(channelId) || !DiscordSnowflake.isValid(webhookId)) {
+            throw new IllegalArgumentException("channelId and webhookId must be Discord snowflakes");
+        }
+        String targetWebhook = DiscordSnowflake.canonicalize(webhookId);
+        var channel = jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId));
+        if (!(channel instanceof IWebhookContainer container)) {
+            throw new IllegalArgumentException("Channel not found or it cannot contain webhooks");
+        }
+        return container.retrieveWebhooks().complete().stream()
+                .filter(webhook -> webhook.getId().equals(targetWebhook))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Webhook not found in the channel"));
+    }
+
+    private static String webhookSummary(Webhook webhook) {
+        return "Webhook " + webhook.getId() + ": " + webhook.getName() + " (channel " + webhook.getChannel().getId() + ")";
     }
 }

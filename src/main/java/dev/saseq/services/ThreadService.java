@@ -1,11 +1,15 @@
 package dev.saseq.services;
 
+import dev.saseq.DiscordSnowflake;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.attribute.IThreadContainer;
+import net.dv8tion.jda.api.entities.channel.concrete.NewsChannel;
+import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.exceptions.InsufficientPermissionException;
+import net.dv8tion.jda.api.utils.data.DataArray;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Value;
@@ -169,5 +173,91 @@ public class ThreadService {
                             return "- " + t.getName() + " (ID: " + t.getId() + ") in #" + parentName + archived;
                         })
                         .collect(Collectors.joining("\n"));
+    }
+
+    @Tool(name = "create_thread", description = "Create an ordinary public or private thread")
+    public String createThread(
+            @ToolParam(description = "Parent text channel ID") String channelId,
+            @ToolParam(description = "Thread name (1–100 characters)") String name,
+            @ToolParam(description = "Create a private thread (default false)", required = false) Boolean privateThread) {
+        return "Created thread " + requireThreadParent(channelId)
+                .createThreadChannel(name, Boolean.TRUE.equals(privateThread)).complete().getId();
+    }
+
+    @Tool(name = "create_thread_from_message", description = "Start a public thread from an existing message")
+    public String createThreadFromMessage(
+            @ToolParam(description = "Parent text or announcement channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId,
+            @ToolParam(description = "Thread name (1–100 characters)") String name) {
+        return "Created thread " + requireThreadParent(channelId)
+                .createThreadChannel(name, messageId).complete().getId();
+    }
+
+    @Tool(name = "join_thread", description = "Join a thread as the bot")
+    public String joinThread(
+            @ToolParam(description = "Thread channel ID") String threadId) {
+        requireThread(threadId).join().complete();
+        return "Joined thread " + threadId;
+    }
+
+    @Tool(name = "leave_thread", description = "Leave a thread as the bot")
+    public String leaveThread(
+            @ToolParam(description = "Thread channel ID") String threadId) {
+        requireThread(threadId).leave().complete();
+        return "Left thread " + threadId;
+    }
+
+    @Tool(name = "list_thread_members", description = "List member user IDs in a thread")
+    public String listThreadMembers(
+            @ToolParam(description = "Thread channel ID") String threadId,
+            @ToolParam(description = "Maximum results, 1–100 (default 25)", required = false) Integer limit) {
+        return DataArray.fromCollection(requireThread(threadId).retrieveThreadMembers()
+                .limit(DiscordRest.pageSize(limit)).complete().stream()
+                .map(member -> member.getUser().getId()).toList()).toString();
+    }
+
+    @Tool(name = "add_thread_member", description = "Add a member to a thread")
+    public String addThreadMember(
+            @ToolParam(description = "Thread channel ID") String threadId,
+            @ToolParam(description = "Discord user ID") String userId) {
+        requireThread(threadId).addThreadMemberById(userId).complete();
+        return "Added member " + userId + " to thread " + threadId;
+    }
+
+    @Tool(name = "remove_thread_member", description = "Remove a member from a thread")
+    public String removeThreadMember(
+            @ToolParam(description = "Thread channel ID") String threadId,
+            @ToolParam(description = "Discord user ID") String userId) {
+        requireThread(threadId).removeThreadMemberById(userId).complete();
+        return "Removed member " + userId + " from thread " + threadId;
+    }
+
+    private ThreadChannel requireThread(String threadId) {
+        if (!DiscordSnowflake.isValid(threadId)) {
+            throw new IllegalArgumentException("threadId must be a Discord snowflake");
+        }
+        ThreadChannel thread = jda.getThreadChannelById(DiscordSnowflake.canonicalize(threadId));
+        if (thread == null) {
+            throw new IllegalArgumentException("Thread not found. For an archived public thread, call list_threads on its parent first.");
+        }
+        return thread;
+    }
+
+    private IThreadContainer requireThreadParent(String channelId) {
+        if (!DiscordSnowflake.isValid(channelId)) {
+            throw new IllegalArgumentException("channelId must be a Discord snowflake");
+        }
+        GuildChannel channel = jda.getGuildChannelById(DiscordSnowflake.canonicalize(channelId));
+        if (channel instanceof TextChannel text) {
+            return text;
+        }
+        if (channel instanceof NewsChannel news) {
+            return news;
+        }
+        if (channel == null) {
+            throw new IllegalArgumentException("Thread parent channel not found");
+        }
+        throw new IllegalArgumentException("Ordinary threads require a text or announcement channel."
+                + " Use create_forum_post for a forum or media channel.");
     }
 }

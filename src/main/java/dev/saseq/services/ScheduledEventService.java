@@ -1655,22 +1655,231 @@ public class ScheduledEventService {
         }
 
         DataObject body = DataObject.empty().put("is_canceled", true);
-        String path = "guilds/{guild_id}/scheduled-events/{event_id}/exceptions";
-        Route.CompiledRoute route = exception == null
-                ? Route.custom(Method.POST, path).compile(guild, eventId)
-                : Route.custom(Method.PATCH, path + "/{exception_id}").compile(
-                        guild, eventId, requireSnowflake(exception.getString("event_exception_id"), "exceptionId"));
-        if (exception == null) {
-            body.put("original_scheduled_start_time", start.toString());
-        }
-
         try {
-            new RestActionImpl<Void>(jda, route, body, (response, request) -> null).complete();
+            writeOccurrenceException(guild, eventId, start, exception, body);
         } catch (RuntimeException writeFailure) {
             // Discord may have saved the exception before the connection failed.
             return verifyOccurrenceCancellation(guild, eventId, start, rule, writeFailure);
         }
         return verifyOccurrenceCancellation(guild, eventId, start, rule, null);
+    }
+
+    @Tool(name = "reschedule_guild_scheduled_event_occurrence",
+            description = "Move one future occurrence without changing the series. Use the original start from the occurrence lookup.")
+    public String rescheduleScheduledEventOccurrence(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
+            @ToolParam(description = "Recurring scheduled event ID") String eventId,
+            @ToolParam(description = "Original start before any reschedule, ISO 8601 with offset") String originalScheduledStartTime,
+            @ToolParam(description = "New start, ISO 8601 with offset") String scheduledStartTime,
+            @ToolParam(description = "New end, ISO 8601 with offset. Omit to preserve duration", required = false) String scheduledEndTime) {
+        String guild = getGuild(guildId).getId();
+        requireSnowflake(eventId, "eventId");
+        Instant original = occurrenceTime(originalScheduledStartTime);
+        Instant newStart = occurrenceTime(scheduledStartTime);
+        DataObject event = fetchOccurrenceEvent(guild, eventId);
+        DataObject rule = RecurrenceRule.of(event);
+        if (rule == null || event.getInt("status", -1) != 1) {
+            throw new IllegalArgumentException("The event must be a scheduled recurring series");
+        }
+        DataObject exception = findOccurrenceException(event, original);
+        if (exception == null) {
+            validateWeeklyOccurrence(rule, original);
+        } else if (exception.getBoolean("is_canceled")) {
+            throw new IllegalArgumentException("A canceled occurrence cannot be rescheduled");
+        }
+        Instant oldStart = exception == null ? original : effectiveOccurrenceStart(exception, original);
+        Instant oldEnd = effectiveOccurrenceEnd(event, exception, oldStart);
+        Instant newEnd = scheduledEndTime != null ? occurrenceTime(scheduledEndTime)
+                : oldEnd == null ? null : newStart.plus(Duration.between(oldStart, oldEnd));
+        if (newEnd != null && !newEnd.isAfter(newStart)) {
+            throw new IllegalArgumentException("Occurrence end must be after the start");
+        }
+        if (newStart.equals(oldStart) && java.util.Objects.equals(newEnd, oldEnd)) {
+            return occurrenceChangeReceipt("unchanged", event, original, newStart, newEnd, rule, null);
+        }
+        Instant now = Instant.now();
+        if (!oldStart.isAfter(now) || !newStart.isAfter(now)) {
+            throw new IllegalArgumentException("Both the current and new occurrence times must be in the future");
+        }
+
+        DataObject body = DataObject.empty().put("scheduled_start_time", newStart.toString());
+        if (newEnd != null) {
+            body.put("scheduled_end_time", newEnd.toString());
+        }
+        RuntimeException writeFailure = null;
+        try {
+            writeOccurrenceException(guild, eventId, original, exception, body);
+        } catch (RuntimeException failure) {
+            writeFailure = failure;
+        }
+
+        DataObject readback;
+        try {
+            readback = fetchOccurrenceEvent(guild, eventId);
+            DataObject saved = findOccurrenceException(readback, original);
+            if (saved != null && !saved.getBoolean("is_canceled")
+                    && newStart.equals(effectiveOccurrenceStart(saved, original))
+                    && java.util.Objects.equals(newEnd, effectiveOccurrenceEnd(readback, saved, newStart))) {
+                return occurrenceChangeReceipt("rescheduled", readback, original, newStart, newEnd, rule, writeFailure);
+            }
+        } catch (RuntimeException readFailure) {
+            if (writeFailure != null) {
+                readFailure.addSuppressed(writeFailure);
+            }
+            String writeReason = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+            throw new IllegalStateException("Could not verify the occurrence move." + writeReason
+                    + " Check its original start before retrying.", readFailure);
+        }
+        String writeReason = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+        throw new IllegalStateException("Discord readback did not show the requested occurrence move." + writeReason,
+                writeFailure);
+    }
+
+    @Tool(name = "list_guild_scheduled_event_occurrence_users",
+            description = "List interested users for an existing recurring event exception, identified by its original start")
+    public String listScheduledEventOccurrenceUsers(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
+            @ToolParam(description = "Recurring scheduled event ID") String eventId,
+            @ToolParam(description = "Original ISO 8601 start before a reschedule") String originalScheduledStartTime,
+            @ToolParam(description = "Maximum users, 1 to 100 (default 25)", required = false) Integer limit,
+            @ToolParam(description = "Get users after this user ID", required = false) String after) {
+        String guild = getGuild(guildId).getId();
+        int size = DiscordRest.pageSize(limit);
+        Instant original = occurrenceTime(originalScheduledStartTime);
+        DataObject exception = findOccurrenceException(fetchOccurrenceEvent(guild, eventId), original);
+        if (exception == null) {
+            throw new IllegalArgumentException("No exception exists for this occurrence");
+        }
+        // Operation list_guild_scheduled_event_exception_users in Discord's preview OpenAPI spec.
+        // GET /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/{guild_scheduled_event_exception_id}/users
+        // See the pinned route reference in docs/discord-api-parity.md.
+        Route.CompiledRoute route = DiscordRest.route(Method.GET,
+                "guilds/{guild_id}/scheduled-events/{event_id}/{exception_id}/users",
+                guild, eventId, exception.getString("event_exception_id"));
+        route = after == null || after.isBlank() ? route.withQueryParams("limit", Integer.toString(size))
+                : route.withQueryParams("limit", Integer.toString(size), "after", DiscordSnowflake.canonicalize(after));
+        return DiscordRest.request(jda, route, null);
+    }
+
+    @Tool(name = "restore_guild_scheduled_event_occurrence",
+            description = "Remove a future occurrence exception. If its original date still matches the weekly rule, it returns to that date.")
+    public String restoreScheduledEventOccurrence(
+            @ToolParam(description = "Discord server ID", required = false) String guildId,
+            @ToolParam(description = "Recurring scheduled event ID") String eventId,
+            @ToolParam(description = "Original ISO 8601 start before a reschedule") String originalScheduledStartTime) {
+        String guild = getGuild(guildId).getId();
+        Instant original = occurrenceTime(originalScheduledStartTime);
+        DataObject event = fetchOccurrenceEvent(guild, eventId);
+        DataObject rule = RecurrenceRule.of(event);
+        if (rule == null || event.getInt("status", -1) != 1 || !original.isAfter(Instant.now())) {
+            throw new IllegalArgumentException("The date must be future and the series must be scheduled");
+        }
+        DataObject exception = findOccurrenceException(event, original);
+        if (exception == null) {
+            validateWeeklyOccurrence(rule, original);
+            return occurrenceChangeReceipt("unchanged", event, original, original,
+                    effectiveOccurrenceEnd(event, null, original), rule, null);
+        }
+        if (!effectiveOccurrenceStart(exception, original).isAfter(Instant.now())) {
+            throw new IllegalArgumentException("The override has already started");
+        }
+        Route.CompiledRoute route = DiscordRest.route(Method.DELETE,
+                "guilds/{guild_id}/scheduled-events/{event_id}/exceptions/{exception_id}",
+                guild, eventId, exception.getString("event_exception_id"));
+        RuntimeException writeFailure = null;
+        try {
+            DiscordRest.request(jda, route, null);
+        } catch (RuntimeException failure) {
+            writeFailure = failure;
+        }
+        DataObject readback;
+        DataObject remaining;
+        try {
+            readback = fetchOccurrenceEvent(guild, eventId);
+            remaining = findOccurrenceException(readback, original);
+        } catch (RuntimeException readFailure) {
+            if (writeFailure != null) {
+                readFailure.addSuppressed(writeFailure);
+            }
+            String writeNote = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+            throw new IllegalStateException("Could not verify occurrence restore" + reason(readFailure) + "."
+                    + writeNote + " Check its original start before retrying.", readFailure);
+        }
+        if (remaining != null) {
+            String writeNote = writeFailure == null ? "" : " Write error" + reason(writeFailure) + ".";
+            throw new IllegalStateException("Discord readback still shows an exception for this occurrence."
+                    + writeNote, writeFailure);
+        }
+        boolean returnsToSchedule = followsWeeklyRule(RecurrenceRule.of(readback), original);
+        if (!returnsToSchedule) {
+            return occurrenceChangeReceipt("override_removed", readback, original, null, null, rule, writeFailure);
+        }
+        return occurrenceChangeReceipt("restored", readback, original, original,
+                effectiveOccurrenceEnd(readback, null, original), rule, writeFailure);
+    }
+
+    private boolean followsWeeklyRule(DataObject rule, Instant start) {
+        if (rule == null) {
+            return false;
+        }
+        try {
+            return weeklyOccurrences(rule).contains(start);
+        } catch (IllegalArgumentException unsupportedRule) {
+            return false;
+        }
+    }
+
+    private Instant occurrenceTime(String timestamp) {
+        if (timestamp == null) {
+            throw new IllegalArgumentException("Occurrence start is required");
+        }
+        Instant value = parseTime(timestamp).toInstant();
+        if (value.getNano() % 1_000_000 != 0) {
+            throw new IllegalArgumentException("Occurrence times must have millisecond precision or less");
+        }
+        return value;
+    }
+
+    private Instant effectiveOccurrenceEnd(DataObject event, DataObject exception, Instant effectiveStart) {
+        String override = exception == null ? null : exception.getString("scheduled_end_time", null);
+        if (override != null) {
+            return parseTime(override).toInstant();
+        }
+        String seriesEnd = event.getString("scheduled_end_time", null);
+        if (seriesEnd == null) {
+            return null;
+        }
+        Instant seriesStart = parseTime(event.getString("scheduled_start_time")).toInstant();
+        return effectiveStart.plus(Duration.between(seriesStart, parseTime(seriesEnd).toInstant()));
+    }
+
+    private String occurrenceChangeReceipt(String status, DataObject event, Instant original, Instant start,
+                                           Instant end, DataObject oldRule, RuntimeException writeFailure) {
+        DataObject receipt = DataObject.empty().put("status", status).put("eventId", event.getString("id"))
+                .put("originalScheduledStartTime", original.toString())
+                .put("effectiveScheduledStartTime", start == null ? null : start.toString())
+                .put("effectiveScheduledEndTime", end == null ? null : end.toString())
+                .put("seriesConfirmedUnchanged", event.getInt("status", -1) == 1
+                        && event.isType("recurrence_rule", DataType.OBJECT)
+                        && event.getObject("recurrence_rule").toMap().equals(oldRule.toMap()));
+        if (writeFailure != null) {
+            receipt.put("writeConfirmed", false).put("writeWarning",
+                    "Discord showed the requested state after a write error" + reason(writeFailure));
+        }
+        return receipt.toString();
+    }
+
+    private void writeOccurrenceException(String guildId, String eventId, Instant original,
+                                          DataObject exception, DataObject body) {
+        String path = "guilds/{guild_id}/scheduled-events/{event_id}/exceptions";
+        Route.CompiledRoute route = exception == null
+                ? Route.custom(Method.POST, path).compile(guildId, eventId)
+                : Route.custom(Method.PATCH, path + "/{exception_id}").compile(
+                        guildId, eventId, requireSnowflake(exception.getString("event_exception_id"), "exceptionId"));
+        if (exception == null) {
+            body.put("original_scheduled_start_time", original.toString());
+        }
+        new RestActionImpl<Void>(jda, route, body, (response, request) -> null).complete();
     }
 
     private DataObject fetchOccurrenceEvent(String guildId, String eventId) {
@@ -1827,18 +2036,21 @@ public class ScheduledEventService {
         return "Successfully deleted scheduled event: " + eventName + " (ID: " + eventId + ")";
     }
 
-    @Tool(name = "list_guild_scheduled_events", description = "List active and scheduled events with recurrence and covers. Supply eventId, from, and to together to list one weekly series by displayed start, including moved and canceled dates. Use the original start to target a write. Clarify ambiguous, omitted, or off-rule matches before writing. Dates in conflictingOriginalStartTimes cannot be canceled until their duplicate exceptions are resolved.")
+    @Tool(name = "list_guild_scheduled_events", description = "List active and scheduled events with recurrence and covers. Supply eventId alone for event details, or add from and to to list one weekly series by displayed start, including moved and canceled dates. Use the original start to target a write. Clarify ambiguous, omitted, or off-rule matches before writing. Dates in conflictingOriginalStartTimes cannot be canceled until their duplicate exceptions are resolved.")
     public String listScheduledEvents(
             @ToolParam(description = "Discord server ID", required = false) String guildId,
             @ToolParam(description = "Whether to include interested user count in the server-wide list (default true)", required = false) String withUserCount,
-            @ToolParam(description = "Recurring event ID for the occurrence view", required = false) String eventId,
+            @ToolParam(description = "Event ID for details or a recurring occurrence view", required = false) String eventId,
             @ToolParam(description = "Occurrence window start, inclusive, as ISO 8601 with an offset", required = false) String from,
             @ToolParam(description = "Occurrence window end, exclusive, as ISO 8601 with an offset, up to 31 days after the start", required = false) String to) {
-        if (eventId != null || from != null || to != null) {
+        if (from != null || to != null) {
             if (eventId == null || eventId.isBlank() || from == null || from.isBlank() || to == null || to.isBlank()) {
                 throw new IllegalArgumentException("Supply eventId, from, and to together for the occurrence view");
             }
             return listOccurrences(guildId, eventId, from, to);
+        }
+        if (eventId != null && !eventId.isBlank()) {
+            return scheduledEventDetails(getGuild(guildId).getId(), eventId);
         }
 
         Guild guild = getGuild(guildId);
@@ -1882,6 +2094,22 @@ public class ScheduledEventService {
             details = LiveEventDetails.unread();
         }
         return renderListing(events, details, rawKnown, includeUserCount);
+    }
+
+    private String scheduledEventDetails(String guildId, String eventId) {
+        DataObject event = fetchOccurrenceEvent(guildId, eventId);
+        LiveEventDetails details = LiveEventDetails.read(DataArray.empty().add(event));
+        event.put("statusName", ScheduledEvent.Status.fromKey(event.getInt("status", -1)).name());
+        event.put("entityTypeName", ScheduledEvent.Type.fromKey(event.getInt("entity_type", -1)).name());
+        if (details.described().contains(eventId)) {
+            event.put("coverUrl", details.covers().get(eventId));
+        }
+        if (details.recurrenceFailed().contains(eventId)) {
+            event.put("recurrenceDescription", "Discord returned an unreadable recurrence rule");
+        } else {
+            event.put("recurrenceDescription", details.rules().get(eventId));
+        }
+        return event.toString();
     }
 
     /**
@@ -2077,4 +2305,5 @@ public class ScheduledEventService {
                         })
                         .collect(Collectors.joining("\n"));
     }
+
 }

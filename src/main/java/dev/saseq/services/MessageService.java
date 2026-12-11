@@ -9,6 +9,7 @@ import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import net.dv8tion.jda.api.requests.Method;
 import net.dv8tion.jda.api.requests.ErrorResponse;
 import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.requests.Route;
@@ -18,11 +19,14 @@ import net.dv8tion.jda.api.entities.MessageType;
 import net.dv8tion.jda.api.entities.channel.concrete.NewsChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
+import net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.exceptions.RateLimitedException;
+import net.dv8tion.jda.api.exceptions.ParsingException;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.utils.FileUpload;
+import net.dv8tion.jda.api.utils.data.DataArray;
 import net.dv8tion.jda.api.utils.data.DataObject;
 import net.dv8tion.jda.internal.requests.RestActionImpl;
 import okhttp3.RequestBody;
@@ -1674,4 +1678,157 @@ public class MessageService {
                 }).toList();
     }
 
+
+    @Tool(name = "list_pinned_messages", description = "List pinned message IDs and timestamps, with a before cursor. Request a smaller limit if the response is too large.")
+    public String listPinnedMessages(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Maximum results, 1 to 50 (default 25)", required = false) Integer limit,
+            @ToolParam(description = "Return pins older than this ISO 8601 pin time", required = false) String before) {
+        int size = DiscordRest.pageSize(limit);
+        if (size > 50) throw new IllegalArgumentException("Discord returns at most 50 pins per page");
+        Route.CompiledRoute route = DiscordRest.route(Method.GET, "channels/{channel_id}/messages/pins", channelId);
+        route = route.withQueryParams("limit", Integer.toString(size));
+        if (before != null && !before.isBlank()) {
+            try {
+                route = route.withQueryParams("before", OffsetDateTime.parse(before).toInstant().toString());
+            } catch (DateTimeParseException error) {
+                throw new IllegalArgumentException("before must be an ISO 8601 pin timestamp with a time zone", error);
+            }
+        }
+        String json = DiscordRest.request(jda, route, null);
+        try {
+            DataObject response = DataObject.fromJson(json);
+            DataArray pins = DataArray.empty();
+            DataArray items = response.getArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                DataObject item = items.getObject(i);
+                pins.add(DataObject.empty().put("messageId", item.getObject("message").getString("id"))
+                        .put("pinnedAt", item.getString("pinned_at")));
+            }
+            return DataObject.empty().put("channelId", channelId).put("pins", pins)
+                    .put("hasMore", response.getBoolean("has_more")).toString();
+        } catch (ParsingException error) {
+            throw new IllegalStateException("Discord returned an unreadable pin listing for the channel", error);
+        }
+    }
+
+    @Tool(name = "set_message_pin", description = "Pin or unpin one message in its channel. The tool grant permits both directions.")
+    public String setMessagePin(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId,
+            @ToolParam(description = "True to pin, false to unpin") Boolean pinned) {
+        if (pinned == null) {
+            throw new IllegalArgumentException("pinned must be true or false");
+        }
+        MessageChannel channel = requireMessageChannel(channelId);
+        if (pinned) {
+            channel.pinMessageById(messageId).complete();
+            return "Pinned message " + messageId;
+        }
+        channel.unpinMessageById(messageId).complete();
+        return "Unpinned message " + messageId;
+    }
+
+    @Tool(name = "list_message_reaction_users", description = "List users who reacted with a specified emoji")
+    public String listMessageReactionUsers(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId,
+            @ToolParam(description = "Unicode emoji or formatted custom emoji such as <:name:id>") String emoji,
+            @ToolParam(description = "Maximum results, 1–100 (default 25)", required = false) Integer limit) {
+        return DataArray.fromCollection(requireMessageChannel(channelId)
+                .retrieveReactionUsersById(messageId, Emoji.fromFormatted(emoji))
+                .limit(DiscordRest.pageSize(limit)).complete().stream().map(User::getId).toList()).toString();
+    }
+
+    @Tool(name = "get_message_poll", description = "Read a poll's answer IDs, vote totals, and finalization state")
+    public String getMessagePoll(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId) {
+        Message message = requireMessageChannel(channelId).retrieveMessageById(messageId).complete();
+        var poll = message.getPoll();
+        if (poll == null) {
+            if (!isMessageContentAvailable(message, message.getContentRaw())) {
+                throw new IllegalStateException("Poll content is unavailable. Enable the Discord Message Content Intent"
+                        + " and set DISCORD_MCP_ENABLE_MESSAGE_CONTENT=true to read member-authored polls.");
+            }
+            throw new IllegalArgumentException("Message does not contain a poll");
+        }
+        DataArray answers = DataArray.empty();
+        for (var answer : poll.getAnswers()) {
+            answers.add(DataObject.empty().put("id", answer.getId()).put("text", answer.getText())
+                    .put("votes", answer.getVotes()));
+        }
+        return DataObject.empty()
+                .put("question", poll.getQuestion().getText())
+                .put("finalized", poll.isFinalizedVotes())
+                .put("answers", answers)
+                .toString();
+    }
+
+    @Tool(name = "list_poll_voters", description = "List user IDs for a poll answer")
+    public String listPollVoters(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId,
+            @ToolParam(description = "Poll answer ID from get_message_poll") long answerId,
+            @ToolParam(description = "Maximum results, 1–100 (default 25)", required = false) Integer limit) {
+        return DataArray.fromCollection(requireMessageChannel(channelId)
+                .retrievePollVotersById(messageId, answerId)
+                .limit(DiscordRest.pageSize(limit)).complete().stream().map(User::getId).toList()).toString();
+    }
+
+    @Tool(name = "close_message_poll", description = "End voting on a poll posted by the bot")
+    public String closeMessagePoll(
+            @ToolParam(description = "Text, announcement, or thread channel ID") String channelId,
+            @ToolParam(description = "Message ID") String messageId) {
+        return "Closed poll " + requireMessageChannel(channelId).endPollById(messageId).complete().getId();
+    }
+
+    private MessageChannel requireMessageChannel(String channelId) {
+        MessageChannel channel = getMessageChannelById(channelId);
+        if (channel == null) {
+            throw new IllegalArgumentException("Message channel not found");
+        }
+        return channel;
+    }
+
+    @Tool(name = "clear_message_reactions", description = "Remove all reactions on a message, or all reactions for the specified emoji")
+    public String clearMessageReactions(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Discord message ID") String messageId,
+            @ToolParam(description = "Omit to clear all emoji reactions", required = false) String emoji) {
+        var channel = requireGuildMessageChannel(channelId);
+        if (emoji == null) {
+            channel.clearReactionsById(messageId).complete();
+        } else {
+            if (emoji.isBlank()) {
+                throw new IllegalArgumentException("emoji must identify a reaction. Omit it to clear all reactions.");
+            }
+            channel.clearReactionsById(messageId, Emoji.fromFormatted(emoji)).complete();
+        }
+        return "Cleared reactions on message " + messageId;
+    }
+
+    @Tool(name = "bulk_delete_messages", description = "Delete 2 to 100 specified messages from one guild channel. Discord rejects messages older than two weeks.")
+    public String bulkDeleteMessages(
+            @ToolParam(description = "Discord channel ID") String channelId,
+            @ToolParam(description = "Comma-separated message IDs") String messageIds) {
+        if (messageIds == null || messageIds.length() > 2_400) {
+            throw new IllegalArgumentException("Supply 2 to 100 comma-separated message IDs");
+        }
+        String[] requestedIds = messageIds.split(",", -1);
+        List<String> ids = java.util.Arrays.stream(requestedIds)
+                .map(String::trim).map(DiscordSnowflake::canonicalize).distinct().toList();
+        if (ids.size() < 2 || ids.size() > 100 || ids.size() != requestedIds.length) {
+            throw new IllegalArgumentException("Supply 2 to 100 distinct message IDs");
+        }
+        requireGuildMessageChannel(channelId).deleteMessagesByIds(ids).complete();
+        return "Discord accepted the bulk deletion request for " + ids.size() + " IDs";
+    }
+
+    private GuildMessageChannel requireGuildMessageChannel(String channelId) {
+        if (!(requireMessageChannel(channelId) instanceof GuildMessageChannel channel)) {
+            throw new IllegalArgumentException("This operation requires a guild message channel");
+        }
+        return channel;
+    }
 }

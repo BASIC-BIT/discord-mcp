@@ -2,6 +2,8 @@ package dev.saseq.configs;
 
 import dev.saseq.DiscordSnowflake;
 import dev.saseq.services.DiscordService;
+import dev.saseq.services.ApplicationCommandService;
+import dev.saseq.services.GuildOperationsService;
 import dev.saseq.services.MessageService;
 import dev.saseq.services.UserService;
 import dev.saseq.services.ChannelService;
@@ -48,6 +50,8 @@ public class DiscordMcpConfig {
                                              ChannelPermissionService channelPermissionService,
                                              EmojiService emojiService,
                                              ForumService forumService,
+                                             GuildOperationsService guildOperationsService,
+                                             ApplicationCommandService applicationCommandService,
                                              McpAccessPolicy accessPolicy) {
         ToolCallbackProvider rawProvider = MethodToolCallbackProvider.builder().toolObjects(
                 discordService,
@@ -64,7 +68,9 @@ public class DiscordMcpConfig {
                 inviteService,
                 channelPermissionService,
                 emojiService,
-                forumService
+                forumService,
+                guildOperationsService,
+                applicationCommandService
         ).build();
         return applyAccessPolicy(accessPolicy, rawProvider);
     }

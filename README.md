@@ -222,13 +222,15 @@ Important guild-scope behavior:
   be absent from JDA's cache. Call `list_threads` on an allowed parent to discover recent archived
   public threads; discovery also makes them available to already-granted write tools in that guild.
 - Tools without a guild-resolvable target are omitted. This includes direct-message tools,
-  invite-by-ID tools, `delete_webhook`, and `send_webhook_message`. Explicitly naming one of these
-  tools in `DISCORD_MCP_ALLOWED_TOOLS` while guild scoping is enabled hard-fails startup instead of
-  silently ignoring the operator's request.
-- `create_invite`, `list_invites`, `create_webhook`, and `list_webhooks` are omitted unless they
-  are explicitly allowlisted because they can return durable access credentials. Scoped
+  invite-by-ID tools, global application command tools, `delete_webhook`, and `send_webhook_message`.
+  Explicitly naming one of these tools in `DISCORD_MCP_ALLOWED_TOOLS` while guild scoping is enabled
+  hard-fails startup.
+- `create_invite`, `list_invites`, `get_guild_vanity_invite`, `create_webhook`, and `list_webhooks`
+  require an explicit grant because they can return durable access credentials. Scoped
   `create_invite` also requires positive `maxAge` and `maxUses`. Keep a manual Discord revocation
   path when enabling a create-without-revoke capability.
+- `list_guild_audit_log` and `list_guild_members` require explicit grants for moderation history
+  and full roster paging.
 - `send_file`, `download_attachment`, and `set_guild_scheduled_event_image` are also omitted
   unless explicitly allowlisted because they read from or write to the deployment host when
   their separate root settings are enabled. `send_message` and `edit_message` can attach bounded
@@ -236,12 +238,17 @@ Important guild-scope behavior:
 - `publish_message` is also omitted unless explicitly allowlisted, because publishing delivers
   the message to every server following the announcement channel, outside the allowed guild
   scope, and cannot be undone. The same grant applies to `send_message` with `crosspost: true`.
+- Existing channel and forum tools remain available alongside the combined tools. The
+  [coverage guide](docs/discord-api-parity.md#consolidated-tools-and-compatibility) maps their overlap
+  and explains when a combined tool has a broader grant.
 - Guild and channel IDs must be JSON strings. Every argument name and supported schema shape is
   pinned per tool. New, changed, or undeclared arguments fail closed instead of silently widening
   access.
 - Ordinary strings are limited to 16,384 characters. The reviewed upload fields on `send_file`
   and `create_emoji` have larger budgets. `send_message` and `edit_message` receive the larger
-  payload budget for `payloadJson` and `filesJson`.
+  payload budget for `payloadJson` and `filesJson`. Larger limits also apply to
+  `edit_guild_onboarding.onboardingJson`, `create_guild_sticker.fileData`, and
+  `create_guild_soundboard_sound.audioData`.
 - The channel-target classifier is conservative. A newly introduced channel-shaped argument must
   receive an explicit review before the tool can be exported.
 
@@ -755,6 +762,8 @@ mvn -Dtest=DiscordLiveIntegrationTest test
 
 ## 🛠️ Available Tools
 
+Additional coverage and supported deployment scopes are described in the [Discord API coverage guide](docs/discord-api-parity.md).
+
 #### Server Information
 - [`get_server_info`](): Get detailed discord server information
 - [`get_bot_info`](): Get the authenticated Discord bot identity for a server as structured JSON.
@@ -797,8 +806,8 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`edit_text_channel`](): Edit settings of a text channel (name, topic, nsfw, slowmode, category, position)
 - [`delete_channel`](): Delete a channel
 - [`find_channel`](): Find a channel type and ID using name and server ID
-- [`list_channels`](): List of all channels
-- [`get_channel_info`](): Get detailed information about a channel
+- [`list_channels`](): List server channels, optionally filtering by exact name, type, or category
+- [`get_channel_info`](): Get channel details, including forum settings and tags
 - [`move_channel`](): Move a channel to another category and/or change its position
 
 #### Category Management
@@ -806,7 +815,7 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`edit_category`](): Edit a category (rename or move position)
 - [`delete_category`](): Delete a category
 - [`find_category`](): Find a category ID using name and server ID
-- [`list_channels_in_category`](): List of channels in a specific category
+- [`list_channels_in_category`](): List channels in a specific category
 
 #### Webhook Management
 - [`create_webhook`](): Create a new webhook on a specific channel
@@ -845,7 +854,7 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 - [`cancel_guild_scheduled_event_occurrence`](): Cancel one weekly occurrence or an existing recurrence exception by its original start
 - [`set_guild_scheduled_event_image`](): Replace an event's cover image from a direct `imageUrl` or a local `filePath` (max 5MB, no animation; covers display at 5:2, so crop first). `imageUrl` needs no filesystem access; `filePath` requires [`DISCORD_MCP_FILE_ROOT`](#-security-notes). Separate from `edit_guild_scheduled_event` so a deployment can allow event edits without granting a local-file read
 - [`delete_guild_scheduled_event`](): Permanently delete a scheduled event
-- [`list_guild_scheduled_events`](): List active and scheduled events with recurrence and covers, or show dates for one weekly series with `eventId`, `from`, and `to`
+- [`list_guild_scheduled_events`](): List server events, read one event by ID, or look up a weekly series within a date window
 
 > **Recurring events.** JDA has no representation for Discord's `recurrence_rule`, so these tools
 > send that one field through a custom JDA route — same bot token, same rate limiter. Pass
@@ -895,3 +904,67 @@ deployments, do not grant DM tools if that broader target set is unwanted; use a
 <hr>
 
 A more detailed examples can be found in the [Wiki](https://github.com/SaseQ/discord-mcp/wiki).
+
+### Additional Discord API operations
+
+- [`add_thread_member`](): Add a member to a thread
+- [`bulk_delete_messages`](): Delete 2 to 100 specified messages from one guild channel. Discord rejects messages older than two weeks
+- [`clear_message_reactions`](): Remove all reactions on a message, or all reactions for the specified emoji
+- [`close_message_poll`](): End voting on a poll posted by the bot
+- [`create_automod_rule`](): Create a server AutoMod rule
+- [`create_global_application_command`](): Create a global command for this bot's application. Discord replaces a command with the same name and type
+- [`create_guild_application_command`](): Create a server command for this bot's application. Discord replaces a command with the same name and type
+- [`create_guild_soundboard_sound`](): Upload a short MP3 or Ogg sound to a server soundboard
+- [`create_guild_sticker`](): Upload an inline PNG, APNG, GIF, or Lottie sticker to a server
+- [`create_thread`](): Create an ordinary public or private thread
+- [`create_thread_from_message`](): Start a public thread from an existing message
+- [`delete_automod_rule`](): Delete a server AutoMod rule
+- [`delete_channel_webhook`](): Delete a webhook belonging to the specified channel
+- [`delete_global_application_command`](): Delete one of this bot application's global commands
+- [`delete_guild_application_command`](): Delete one server command registered by this bot's application
+- [`delete_guild_soundboard_sound`](): Delete a soundboard sound from a server
+- [`delete_guild_sticker`](): Delete a server sticker
+- [`edit_automod_rule`](): Edit a server AutoMod rule
+- [`edit_global_application_command`](): Edit one of this bot application's global commands
+- [`edit_guild_application_command`](): Edit one server command registered by this bot's application
+- [`edit_guild_onboarding`](): Update selected server onboarding fields. Supplied prompts or default channels replace that list
+- [`edit_guild_soundboard_sound`](): Edit a server soundboard sound's name or volume
+- [`edit_guild_sticker`](): Edit a server sticker's name, description, or tags
+- [`edit_guild_welcome_screen`](): Update the welcome description, welcome channels, or enabled state
+- [`edit_stage_instance`](): Change an active Stage session's topic
+- [`end_stage_instance`](): End the live Stage session without deleting the channel
+- [`get_automod_rule`](): Read one server AutoMod rule
+- [`get_channel_permissions`](): Read effective channel permissions for one member or role
+- [`get_channel_webhook`](): Get a webhook's metadata in a specific channel without returning its token or URL
+- [`get_global_application_command`](): Read one of this bot application's global commands
+- [`get_guild_application_command`](): Read one command registered in a server by this bot's application
+- [`get_guild_onboarding`](): Read the server's onboarding prompts and default channel IDs
+- [`get_guild_soundboard_sound`](): Get soundboard sound metadata for a server
+- [`get_guild_sticker`](): Read a server sticker's details
+- [`get_guild_vanity_invite`](): Read the server's vanity invite and use count
+- [`get_guild_welcome_screen`](): Read the server's welcome screen
+- [`get_message_poll`](): Read a poll's answer IDs, vote totals, and finalization state
+- [`get_stage_instance`](): Get the active Stage session for a channel
+- [`join_thread`](): Join a thread as the bot
+- [`leave_thread`](): Leave a thread as the bot
+- [`list_automod_rules`](): List a server's AutoMod rules
+- [`list_default_soundboard_sounds`](): List Discord's built-in soundboard sounds
+- [`list_global_application_commands`](): List this bot application's global commands
+- [`list_guild_application_commands`](): List this bot application's commands registered in a server
+- [`list_guild_audit_log`](): List recent server audit log entries with invite codes and webhook credentials removed
+- [`list_guild_integrations`](): List the integrations installed in a server
+- [`list_guild_members`](): List a page of server members with stable user and role IDs
+- [`list_guild_scheduled_event_occurrence_users`](): List interested users for an existing recurring event exception, identified by its original start
+- [`list_guild_soundboard_sounds`](): List a server's available soundboard sounds
+- [`list_guild_stickers`](): List a server's stickers
+- [`list_message_reaction_users`](): List users who reacted with a specified emoji
+- [`list_pinned_messages`](): List pinned message IDs and pin timestamps, with a before cursor for pagination
+- [`list_poll_voters`](): List user IDs for a poll answer
+- [`list_thread_members`](): List member user IDs in a thread
+- [`remove_thread_member`](): Remove a member from a thread
+- [`rename_channel_webhook`](): Rename a webhook in a specific channel
+- [`reschedule_guild_scheduled_event_occurrence`](): Move one future occurrence without changing the series. Use the original start from the occurrence lookup
+- [`restore_guild_scheduled_event_occurrence`](): Remove a future occurrence exception, restoring its original date when it still matches the weekly rule
+- [`send_soundboard_sound`](): Play a built-in or server sound while the bot is already connected through a voice client
+- [`set_message_pin`](): Pin or unpin a message using an explicit `pinned` value
+- [`start_stage_instance`](): Open a live session in a Stage channel

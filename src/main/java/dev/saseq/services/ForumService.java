@@ -160,6 +160,10 @@ public class ForumService {
                                       @ToolParam(description = "Forum channel ID") String channelId) {
         Guild guild = getGuild(guildId);
         ForumChannel forum = resolveForumChannel(guild, channelId);
+        return formatForumChannelInfo(forum);
+    }
+
+    static String formatForumChannelInfo(ForumChannel forum) {
         StringBuilder info = new StringBuilder()
                 .append("Name: ").append(forum.getName()).append("\n")
                 .append("ID: ").append(forum.getId()).append("\n")
@@ -177,7 +181,8 @@ public class ForumService {
         info.append("Tags: ").append(tags.isEmpty() ? "none" : "").append("\n");
         for (ForumTag tag : tags) {
             info.append("  - ").append(tag.getName()).append(" (ID: ").append(tag.getId()).append(")")
-                    .append(tag.isModerated() ? " [moderated]" : "").append("\n");
+                    .append(tag.isModerated() ? " [moderated]" : "")
+                    .append(tag.getEmoji() != null ? " " + tag.getEmoji().getFormatted() : "").append("\n");
         }
         info.append("Active Posts: ").append(forum.getThreadChannels().size()).append("\n");
         info.append("Created: ").append(forum.getTimeCreated().toLocalDate());
